@@ -251,3 +251,128 @@ class ApiRestTests(TestCase):
             resp_ok = self.client.get(reverse("api:viagens_clima", args=[viagem.id]))
         self.assertEqual(resp_ok.status_code, 200)
         self.assertTrue(resp_ok.json()["ok"])
+
+    def test_cadastro_usuario_sucesso_e_validacoes(self):
+        from unittest.mock import patch
+
+        with patch.dict("os.environ", {"ALLOW_USER_REGISTRATION": "True", "REGISTRATION_INVITE_CODE": ""}):
+            # 1. Cadastro com sucesso
+            resp_ok = self.client.post(
+                reverse("api:auth_register"),
+                data={
+                    "username": "novo_viajante",
+                    "first_name": "Ana",
+                    "email": "ana@example.com",
+                    "password": "ViagemForte9!",
+                    "password_confirm": "ViagemForte9!",
+                },
+                content_type="application/json",
+            )
+            self.assertEqual(resp_ok.status_code, 201)
+            body = resp_ok.json()
+            self.assertTrue(body["ok"])
+            self.assertEqual(body["user"]["username"], "novo_viajante")
+
+            criado = User.objects.get(username="novo_viajante")
+            self.assertFalse(criado.is_superuser)
+            self.assertFalse(criado.is_staff)
+            self.assertEqual(criado.first_name, "Ana")
+
+            # Sessão já autenticada automaticamente
+            resp_me = self.client.get(reverse("api:auth_me"))
+            self.assertTrue(resp_me.json()["authenticated"])
+            self.assertTrue(resp_me.json()["registration_enabled"])
+            self.assertFalse(resp_me.json()["invite_code_required"])
+            self.assertEqual(resp_me.json()["user"]["username"], "novo_viajante")
+
+            # 2. Username duplicado (case-insensitive)
+            resp_dup = self.client.post(
+                reverse("api:auth_register"),
+                data={
+                    "username": "NOVO_VIAJANTE",
+                    "password": "ViagemForte9!",
+                    "password_confirm": "ViagemForte9!",
+                },
+                content_type="application/json",
+            )
+            self.assertEqual(resp_dup.status_code, 400)
+            self.assertIn("já está em uso", resp_dup.json()["erro"])
+
+            # 3a. Senhas divergentes
+            resp_div = self.client.post(
+                reverse("api:auth_register"),
+                data={
+                    "username": "outro_user",
+                    "password": "ViagemForte9!",
+                    "password_confirm": "OutraSenha9!",
+                },
+                content_type="application/json",
+            )
+            self.assertEqual(resp_div.status_code, 400)
+            self.assertIn("não conferem", resp_div.json()["erro"])
+
+            # 3b. Senha fraca
+            resp_fraca = self.client.post(
+                reverse("api:auth_register"),
+                data={
+                    "username": "outro_user",
+                    "password": "123",
+                    "password_confirm": "123",
+                },
+                content_type="application/json",
+            )
+            self.assertEqual(resp_fraca.status_code, 400)
+            self.assertTrue(resp_fraca.json().get("erro"))
+
+    def test_cadastro_desativado_e_codigo_convite(self):
+        from unittest.mock import patch
+
+        # 4. Cadastro desativado -> 403
+        with patch.dict("os.environ", {"ALLOW_USER_REGISTRATION": "False", "REGISTRATION_INVITE_CODE": ""}):
+            resp_me = self.client.get(reverse("api:auth_me"))
+            self.assertFalse(resp_me.json()["registration_enabled"])
+
+            resp_off = self.client.post(
+                reverse("api:auth_register"),
+                data={
+                    "username": "bloqueado",
+                    "password": "ViagemForte9!",
+                    "password_confirm": "ViagemForte9!",
+                },
+                content_type="application/json",
+            )
+            self.assertEqual(resp_off.status_code, 403)
+
+        # 5. Código de convite exigido
+        with patch.dict("os.environ", {"ALLOW_USER_REGISTRATION": "True", "REGISTRATION_INVITE_CODE": "FAMILIA2026"}):
+            resp_me = self.client.get(reverse("api:auth_me"))
+            self.assertTrue(resp_me.json()["registration_enabled"])
+            self.assertTrue(resp_me.json()["invite_code_required"])
+
+            # Código inválido -> 400
+            resp_bad = self.client.post(
+                reverse("api:auth_register"),
+                data={
+                    "username": "convidado",
+                    "password": "ViagemForte9!",
+                    "password_confirm": "ViagemForte9!",
+                    "invite_code": "ERRADO",
+                },
+                content_type="application/json",
+            )
+            self.assertEqual(resp_bad.status_code, 400)
+            self.assertIn("convite", resp_bad.json()["erro"].lower())
+
+            # Código válido -> 201
+            resp_good = self.client.post(
+                reverse("api:auth_register"),
+                data={
+                    "username": "convidado",
+                    "password": "ViagemForte9!",
+                    "password_confirm": "ViagemForte9!",
+                    "invite_code": "FAMILIA2026",
+                },
+                content_type="application/json",
+            )
+            self.assertEqual(resp_good.status_code, 201)
+            self.assertTrue(User.objects.filter(username="convidado").exists())

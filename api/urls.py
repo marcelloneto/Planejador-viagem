@@ -7,6 +7,7 @@ urlpatterns = [
     # Auth
     path('auth/me/', views.AuthMeView.as_view(), name='auth_me'),
     path('auth/login/', views.AuthLoginView.as_view(), name='auth_login'),
+    path('auth/register/', views.AuthRegisterView.as_view(), name='auth_register'),
     path('auth/logout/', views.AuthLogoutView.as_view(), name='auth_logout'),
 
     # Veículos

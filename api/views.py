@@ -1,8 +1,14 @@
+import hmac
 import json
 import logging
+import os
+import re
 from decimal import Decimal
 
-from django.contrib.auth import authenticate, login, logout
+from django.contrib.auth import authenticate, get_user_model, login, logout
+from django.contrib.auth.password_validation import validate_password
+from django.core.exceptions import ValidationError as DjangoValidationError
+from django.core.validators import validate_email
 from django.db.models import Count
 from django.db.models.deletion import ProtectedError
 from django.shortcuts import get_object_or_404
@@ -106,17 +112,25 @@ def _parse_campos_existentes(request) -> dict | None:
 
 # ==================== AUTH ====================
 
+def _cadastro_habilitado() -> bool:
+    return os.getenv('ALLOW_USER_REGISTRATION', 'True').strip().lower() in ('true', '1', 'yes', 'on')
+
+
+def _codigo_convite_configurado() -> str:
+    return os.getenv('REGISTRATION_INVITE_CODE', '').strip()
+
+
 @method_decorator(ensure_csrf_cookie, name='dispatch')
 class AuthMeView(APIView):
     permission_classes = [AllowAny]
 
     def get(self, request):
-        if request.user.is_authenticated:
-            return Response({
-                'authenticated': True,
-                'user': UserSerializer(request.user).data,
-            })
-        return Response({'authenticated': False, 'user': None})
+        return Response({
+            'authenticated': request.user.is_authenticated,
+            'user': UserSerializer(request.user).data if request.user.is_authenticated else None,
+            'registration_enabled': _cadastro_habilitado(),
+            'invite_code_required': bool(_codigo_convite_configurado()),
+        })
 
 
 @method_decorator(ensure_csrf_cookie, name='dispatch')
@@ -134,6 +148,102 @@ class AuthLoginView(APIView):
             )
         login(request, user)
         return Response({'ok': True, 'user': UserSerializer(user).data})
+
+
+@method_decorator(ensure_csrf_cookie, name='dispatch')
+class AuthRegisterView(APIView):
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        if not _cadastro_habilitado():
+            return Response(
+                {'ok': False, 'erro': 'O cadastro de novos usuários está desativado no momento.'},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        codigo_esperado = _codigo_convite_configurado()
+        if codigo_esperado:
+            invite_code = (request.data.get('invite_code') or '').strip()
+            if not invite_code or not hmac.compare_digest(invite_code, codigo_esperado):
+                return Response(
+                    {'ok': False, 'erro': 'Código de convite inválido.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+        username = (request.data.get('username') or '').strip()
+        first_name = (request.data.get('first_name') or '').strip()[:150]
+        email = (request.data.get('email') or '').strip()
+        password = request.data.get('password') or ''
+        password_confirm = request.data.get('password_confirm') or ''
+
+        if not username:
+            return Response(
+                {'ok': False, 'erro': 'Informe um nome de usuário.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if len(username) < 3 or len(username) > 150:
+            return Response(
+                {'ok': False, 'erro': 'O nome de usuário deve ter entre 3 e 150 caracteres.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if any(c.isspace() for c in username) or not re.fullmatch(r'^[\w.@+-]+$', username):
+            return Response(
+                {'ok': False, 'erro': 'O nome de usuário não pode conter espaços e deve usar apenas letras, números ou @/./+/-/_. '},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        User = get_user_model()
+        if User.objects.filter(username__iexact=username).exists():
+            return Response(
+                {'ok': False, 'erro': 'Este nome de usuário já está em uso.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if email:
+            try:
+                validate_email(email)
+            except DjangoValidationError:
+                return Response(
+                    {'ok': False, 'erro': 'Informe um endereço de e-mail válido.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            if User.objects.filter(email__iexact=email).exists():
+                return Response(
+                    {'ok': False, 'erro': 'Este e-mail já está cadastrado em outra conta.'},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+        if not password:
+            return Response(
+                {'ok': False, 'erro': 'Informe uma senha.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if password != password_confirm:
+            return Response(
+                {'ok': False, 'erro': 'As senhas informadas não conferem.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        candidato = User(username=username, first_name=first_name, email=email)
+        try:
+            validate_password(password, user=candidato)
+        except DjangoValidationError as exc:
+            return Response(
+                {'ok': False, 'erro': ' '.join(exc.messages), 'erros': list(exc.messages)},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        user = User.objects.create_user(
+            username=username,
+            email=email,
+            password=password,
+            first_name=first_name,
+        )
+        login(request, user)
+        return Response(
+            {'ok': True, 'user': UserSerializer(user).data},
+            status=status.HTTP_201_CREATED,
+        )
 
 
 class AuthLogoutView(APIView):
