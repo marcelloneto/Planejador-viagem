@@ -1,0 +1,33 @@
+services:
+  - type: web
+    name: planejador-viagem
+    runtime: docker
+    plan: free
+    autoDeploy: true
+    envVars:
+      - key: DEBUG
+        value: "False"
+      - key: SECRET_KEY
+        generateValue: true
+      - key: DATABASE_URL
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        value: "gemma-4-31b-it"
+      - key: GEMINI_FALLBACK_MODEL
+        value: "gemma-4-26b-a4b-it"
+      - key: GOOGLE_MAPS_API_KEY
+        sync: false
+      - key: GOOGLE_MAPS_ROUTE_API
+        sync: false
+      - key: GOOGLE_MAPS_EMBED_API_KEY
+        sync: false
+      - key: NOMINATIM_USER_AGENT
+        value: "PlanejadorViagem/1.0 (uso-pessoal)"
+      - key: DJANGO_SUPERUSER_USERNAME
+        sync: false
+      - key: DJANGO_SUPERUSER_PASSWORD
+        sync: false
+      - key: DJANGO_SUPERUSER_EMAIL
+        sync: false

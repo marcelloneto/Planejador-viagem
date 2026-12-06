@@ -1,0 +1,70 @@
+{% extends 'base/base.html' %}
+{% block title %}Minhas Viagens{% endblock %}
+
+{% block content %}
+<div class="row g-4">
+    <div class="col-md-4">
+        <div class="card shadow-sm">
+            <div class="card-header bg-primary text-white fw-semibold">Nova Viagem</div>
+            <div class="card-body">
+                <form method="post">
+                    {% csrf_token %}
+                    <div class="mb-2">
+                        <label class="form-label small fw-bold" for="{{ form.titulo.id_for_label }}">Título da Viagem</label>
+                        <input type="text" name="titulo" id="{{ form.titulo.id_for_label }}"
+                               class="form-control form-control-sm"
+                               placeholder="Ex.: Férias Nordeste 2027"
+                               value="{{ form.titulo.value|default:'' }}" required>
+                    </div>
+                    <div class="row g-2 mb-3">
+                        <div class="col-4">
+                            <label class="form-label small fw-bold" for="{{ form.qtd_viajantes.id_for_label }}">Viajantes</label>
+                            <input type="number" name="qtd_viajantes" id="{{ form.qtd_viajantes.id_for_label }}"
+                                   class="form-control form-control-sm"
+                                   value="{{ form.qtd_viajantes.value|default:'2' }}" min="1" required>
+                        </div>
+                        <div class="col-4">
+                            <label class="form-label small fw-bold" for="{{ form.preco_combustivel_padrao.id_for_label }}">Gasolina (R$/L)</label>
+                            <input type="text" name="preco_combustivel_padrao" id="{{ form.preco_combustivel_padrao.id_for_label }}"
+                                   class="form-control form-control-sm"
+                                   value="{{ form.preco_combustivel_padrao.value|default:'6,10' }}">
+                        </div>
+                        <div class="col-4">
+                            <label class="form-label small fw-bold" for="{{ form.preco_alcool_padrao.id_for_label }}">Álcool (R$/L)</label>
+                            <input type="text" name="preco_alcool_padrao" id="{{ form.preco_alcool_padrao.id_for_label }}"
+                                   class="form-control form-control-sm"
+                                   value="{{ form.preco_alcool_padrao.value|default:'4,10' }}">
+                        </div>
+                    </div>
+                    <button type="submit" class="btn btn-primary w-100">Criar e Abrir Simulador</button>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <div class="col-md-8">
+        <div class="row g-3">
+            {% for v in viagens %}
+            <div class="col-md-6">
+                <div class="card shadow-sm h-100">
+                    <div class="card-body">
+                        <div class="d-flex justify-content-between align-items-start">
+                            <h5 class="card-title mb-1">{{ v.titulo }}</h5>
+                            <span class="badge bg-secondary">{{ v.qtd_viajantes }} viajante(s)</span>
+                        </div>
+                        <p class="text-muted small mb-3">Criado por: {{ v.criador.username }}</p>
+                        <a href="{% url 'simulador:painel' v.id %}" class="btn btn-outline-primary btn-sm">
+                            <i class="bi bi-sliders me-1"></i>Abrir Simulador
+                        </a>
+                    </div>
+                </div>
+            </div>
+            {% empty %}
+            <div class="col-12">
+                <div class="alert alert-info">Nenhuma viagem cadastrada ainda. Crie uma ao lado para começar.</div>
+            </div>
+            {% endfor %}
+        </div>
+    </div>
+</div>
+{% endblock %}

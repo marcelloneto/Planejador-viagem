@@ -1,0 +1,24 @@
+<div class="modal fade" id="modalImportarJson" tabindex="-1">
+    <div class="modal-dialog modal-lg">
+        <div class="modal-content">
+            <form method="post" action="{% url 'viagens:importar_json' viagem.id %}">
+                {% csrf_token %}
+                <div class="modal-header">
+                    <h5 class="modal-title"><i class="bi bi-filetype-json me-2"></i>Importar Lote via JSON</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                </div>
+                <div class="modal-body">
+                    <p class="small text-muted">
+                        Cole o JSON no formato agrupado (<code>{"deslocamentos": [...], "hospedagens": [...], "passeios": [...], "links_salvos": [...]}</code>)
+                        ou como lista de itens com o campo <code>"tipo"</code> (<code>deslocamento</code>, <code>hospedagem</code>, <code>passeio</code> ou <code>link</code>).
+                    </p>
+                    <textarea name="json_payload" class="form-control font-monospace" rows="12" placeholder='{"hospedagens": [{"cidade_nome": "Porto de Galinhas", "cidade_estado": "PE", "nome": "Hotel Exemplo", "valor_diaria": 450.00}]}' required></textarea>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary" data-bs-dismiss="modal">Cancelar</button>
+                    <button type="submit" class="btn btn-success">Importar Registros</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>

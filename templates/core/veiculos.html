@@ -1,0 +1,262 @@
+{% extends 'base/base.html' %}
+{% block title %}Meus Veículos{% endblock %}
+
+{% block content %}
+<div class="row g-4">
+    <!-- Formulário de Cadastro -->
+    <div class="col-md-4">
+        <div class="card shadow-sm">
+            <div class="card-header bg-primary text-white fw-semibold">
+                <i class="bi bi-car-front me-2"></i>Cadastrar Veículo
+            </div>
+            <div class="card-body">
+                <form method="post">
+                    {% csrf_token %}
+                    <div class="mb-2">
+                        <label class="form-label small fw-bold">Apelido / Identificação</label>
+                        {{ form.apelido }}
+                    </div>
+                    <div class="mb-2">
+                        <label class="form-label small">Modelo / Ano</label>
+                        {{ form.modelo }}
+                    </div>
+                    <div class="row g-2 mb-2">
+                        <div class="col-7">
+                            <label class="form-label small fw-bold">Combustível</label>
+                            {{ form.tipo_combustivel }}
+                        </div>
+                        <div class="col-5">
+                            <label class="form-label small">Tanque (L)</label>
+                            {{ form.capacidade_tanque_litros }}
+                        </div>
+                    </div>
+                    <div class="row g-2 mb-2">
+                        <div class="col-6">
+                            <label class="form-label small fw-bold">Gasolina Estrada (km/L)</label>
+                            {{ form.consumo_rodoviario_km_l }}
+                        </div>
+                        <div class="col-6">
+                            <label class="form-label small fw-bold">Gasolina Urbano (km/L)</label>
+                            {{ form.consumo_urbano_km_l }}
+                        </div>
+                    </div>
+                    <div class="row g-2 mb-2">
+                        <div class="col-6">
+                            <label class="form-label small fw-bold">Álcool Estrada (km/L)</label>
+                            {{ form.consumo_alcool_rodoviario_km_l }}
+                        </div>
+                        <div class="col-6">
+                            <label class="form-label small fw-bold">Álcool Urbano (km/L)</label>
+                            {{ form.consumo_alcool_urbano_km_l }}
+                        </div>
+                    </div>
+                    <div class="d-flex justify-content-between mb-3 mt-2">
+                        <div class="form-check">
+                            {{ form.eh_proprio }}
+                            <label class="form-check-label small" for="{{ form.eh_proprio.id_for_label }}">Veículo próprio</label>
+                        </div>
+                        <div class="form-check">
+                            {{ form.ativo }}
+                            <label class="form-check-label small" for="{{ form.ativo.id_for_label }}">Ativo para viagens</label>
+                        </div>
+                    </div>
+                    <button type="submit" class="btn btn-primary w-100">Salvar Veículo</button>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <!-- Tabela de Veículos -->
+    <div class="col-md-8">
+        <div class="card shadow-sm">
+            <div class="card-header bg-white fw-semibold">
+                Veículos Disponíveis para Simulações
+            </div>
+            <div class="card-body p-0">
+                <div class="table-responsive">
+                    <table class="table table-hover align-middle mb-0">
+                        <thead class="table-light">
+                            <tr>
+                                <th>Veículo</th>
+                                <th>Tipo</th>
+                                <th>Combustível</th>
+                                <th>Consumos (km/L)</th>
+                                <th>Status</th>
+                                <th class="text-end">Ações</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for v in veiculos %}
+                            <tr>
+                                <td>
+                                    <strong>{{ v.apelido }}</strong>
+                                    {% if v.modelo %}<div class="small text-muted">{{ v.modelo }}</div>{% endif %}
+                                </td>
+                                <td>
+                                    {% if v.eh_proprio %}
+                                        <span class="badge bg-success">Próprio</span>
+                                    {% else %}
+                                        <span class="badge bg-info text-dark">Aluguel / Ref.</span>
+                                    {% endif %}
+                                </td>
+                                <td>{{ v.get_tipo_combustivel_display }}</td>
+                                <td>
+                                    <div class="small">
+                                        <strong>Gasolina:</strong> {{ v.consumo_rodoviario_km_l }} est.
+                                        {% if v.consumo_urbano_km_l %}/ {{ v.consumo_urbano_km_l }} urb.{% endif %}
+                                    </div>
+                                    {% if v.consumo_alcool_rodoviario_km_l or v.consumo_alcool_urbano_km_l %}
+                                    <div class="small text-success">
+                                        <strong>Álcool:</strong> {{ v.consumo_alcool_rodoviario_km_l|default:"-" }} est.
+                                        {% if v.consumo_alcool_urbano_km_l %}/ {{ v.consumo_alcool_urbano_km_l }} urb.{% endif %}
+                                    </div>
+                                    {% else %}
+                                    <div class="small text-muted">Álcool: não informado</div>
+                                    {% endif %}
+                                </td>
+                                <td>
+                                    {% if v.ativo %}
+                                        <span class="badge bg-primary">Ativo</span>
+                                    {% else %}
+                                        <span class="badge bg-secondary">Inativo</span>
+                                    {% endif %}
+                                </td>
+                                <td class="text-end text-nowrap">
+                                    <button type="button"
+                                            class="btn btn-outline-primary btn-sm me-1 btn-editar-veiculo"
+                                            data-bs-toggle="modal"
+                                            data-bs-target="#modalEditarVeiculo"
+                                            data-url="{% url 'core:editar_veiculo' v.id %}"
+                                            data-apelido="{{ v.apelido }}"
+                                            data-modelo="{{ v.modelo }}"
+                                            data-combustivel="{{ v.tipo_combustivel }}"
+                                            data-tanque="{{ v.capacidade_tanque_litros|default_if_none:'' }}"
+                                            data-gas-est="{{ v.consumo_rodoviario_km_l }}"
+                                            data-gas-urb="{{ v.consumo_urbano_km_l|default_if_none:'' }}"
+                                            data-alc-est="{{ v.consumo_alcool_rodoviario_km_l|default_if_none:'' }}"
+                                            data-alc-urb="{{ v.consumo_alcool_urbano_km_l|default_if_none:'' }}"
+                                            data-proprio="{{ v.eh_proprio|yesno:'true,false' }}"
+                                            data-ativo="{{ v.ativo|yesno:'true,false' }}"
+                                            title="Editar consumos">
+                                        <i class="bi bi-pencil"></i>
+                                    </button>
+                                    <form method="post" action="{% url 'core:excluir_veiculo' v.id %}" class="d-inline" onsubmit="return confirm('Remover este veículo?');">
+                                        {% csrf_token %}
+                                        <button type="submit" class="btn btn-outline-danger btn-sm" title="Remover">
+                                            <i class="bi bi-trash"></i>
+                                        </button>
+                                    </form>
+                                </td>
+                            </tr>
+                            {% empty %}
+                            <tr>
+                                <td colspan="6" class="text-center text-muted py-4">
+                                    Nenhum veículo cadastrado ainda. Adicione seu carro ao lado para usar nos cálculos de deslocamento.
+                                </td>
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Modal de Edição Rápida de Veículo -->
+<div class="modal fade" id="modalEditarVeiculo" tabindex="-1" aria-hidden="true">
+    <div class="modal-dialog">
+        <form method="post" id="formEditarVeiculo" class="modal-content">
+            {% csrf_token %}
+            <div class="modal-header bg-dark text-white py-2">
+                <h6 class="modal-title"><i class="bi bi-pencil-square me-2"></i>Editar Veículo</h6>
+                <button type="button" class="btn-close btn-close-white" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body">
+                <div class="mb-2">
+                    <label class="form-label small fw-bold">Apelido / Identificação</label>
+                    <input type="text" name="apelido" id="edit-apelido" class="form-control form-control-sm" required>
+                </div>
+                <div class="row g-2 mb-2">
+                    <div class="col-6">
+                        <label class="form-label small">Modelo / Ano</label>
+                        <input type="text" name="modelo" id="edit-modelo" class="form-control form-control-sm">
+                    </div>
+                    <div class="col-4">
+                        <label class="form-label small fw-bold">Combustível</label>
+                        <select name="tipo_combustivel" id="edit-combustivel" class="form-select form-select-sm">
+                            <option value="FLEX">Flex</option>
+                            <option value="GASOLINA">Gasolina</option>
+                            <option value="ETANOL">Etanol</option>
+                            <option value="DIESEL">Diesel</option>
+                            <option value="HIBRIDO">Híbrido</option>
+                            <option value="ELETRICO">Elétrico (kWh)</option>
+                        </select>
+                    </div>
+                    <div class="col-2">
+                        <label class="form-label small">Tanque</label>
+                        <input type="text" name="capacidade_tanque_litros" id="edit-tanque" class="form-control form-control-sm">
+                    </div>
+                </div>
+                <div class="row g-2 mb-2">
+                    <div class="col-6">
+                        <label class="form-label small fw-bold">Gasolina Estrada (km/L)</label>
+                        <input type="text" name="consumo_rodoviario_km_l" id="edit-gas-est" class="form-control form-control-sm" required>
+                    </div>
+                    <div class="col-6">
+                        <label class="form-label small fw-bold">Gasolina Urbano (km/L)</label>
+                        <input type="text" name="consumo_urbano_km_l" id="edit-gas-urb" class="form-control form-control-sm">
+                    </div>
+                </div>
+                <div class="row g-2 mb-3">
+                    <div class="col-6">
+                        <label class="form-label small fw-bold">Álcool Estrada (km/L)</label>
+                        <input type="text" name="consumo_alcool_rodoviario_km_l" id="edit-alc-est" class="form-control form-control-sm">
+                    </div>
+                    <div class="col-6">
+                        <label class="form-label small fw-bold">Álcool Urbano (km/L)</label>
+                        <input type="text" name="consumo_alcool_urbano_km_l" id="edit-alc-urb" class="form-control form-control-sm">
+                    </div>
+                </div>
+                <div class="d-flex justify-content-between">
+                    <div class="form-check">
+                        <input type="checkbox" name="eh_proprio" id="edit-proprio" class="form-check-input">
+                        <label class="form-check-label small" for="edit-proprio">Veículo próprio</label>
+                    </div>
+                    <div class="form-check">
+                        <input type="checkbox" name="ativo" id="edit-ativo" class="form-check-input">
+                        <label class="form-check-label small" for="edit-ativo">Ativo para viagens</label>
+                    </div>
+                </div>
+            </div>
+            <div class="modal-footer py-2">
+                <button type="button" class="btn btn-outline-secondary btn-sm" data-bs-dismiss="modal">Cancelar</button>
+                <button type="submit" class="btn btn-primary btn-sm">Salvar Alterações</button>
+            </div>
+        </form>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+document.addEventListener("DOMContentLoaded", () => {
+    const formEditar = document.getElementById("formEditarVeiculo");
+    document.querySelectorAll(".btn-editar-veiculo").forEach(btn => {
+        btn.addEventListener("click", () => {
+            formEditar.action = btn.dataset.url;
+            document.getElementById("edit-apelido").value = btn.dataset.apelido;
+            document.getElementById("edit-modelo").value = btn.dataset.modelo;
+            document.getElementById("edit-combustivel").value = btn.dataset.combustivel;
+            document.getElementById("edit-tanque").value = btn.dataset.tanque;
+            document.getElementById("edit-gas-est").value = btn.dataset.gasEst;
+            document.getElementById("edit-gas-urb").value = btn.dataset.gasUrb;
+            document.getElementById("edit-alc-est").value = btn.dataset.alcEst;
+            document.getElementById("edit-alc-urb").value = btn.dataset.alcUrb;
+            document.getElementById("edit-proprio").checked = btn.dataset.proprio === "true";
+            document.getElementById("edit-ativo").checked = btn.dataset.ativo === "true";
+        });
+    });
+});
+</script>
+{% endblock %}

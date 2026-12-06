@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{% block title %}Planejador de Viagens{% endblock %}</title>
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.3/font/bootstrap-icons.css" rel="stylesheet">
+    <style>
+        body { background-color: #f4f6f9; }
+        .slot-hora {
+            font-size: 0.72rem;
+            padding: 3px 6px;
+            border-bottom: 1px solid #f1f3f5;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+        .status-TRANSITO { background-color: #cfe2ff; color: #084298; border-left: 3px solid #0d6efd; }
+        .status-PASSEIO { background-color: #d1e7dd; color: #0f5132; border-left: 3px solid #198754; }
+        .status-HOSPEDAGEM { background-color: #ffe69c !important; color: #664d03 !important; border-left: 3px solid #ffc107 !important; }
+        .status-DISPONIVEL_DESTINO { background-color: #ffffff; color: #495057; }
+        .status-FORA_VIAGEM { background-color: #f8f9fa; color: #adb5bd; }
+        .card-inativo { opacity: 0.55; transition: opacity 0.2s; }
+        .card-ativo { border-left: 4px solid #0d6efd; transition: all 0.2s; }
+    </style>
+</head>
+<body>
+<nav class="navbar navbar-expand-lg navbar-dark bg-dark mb-3">
+    <div class="container-fluid px-4">
+        <a class="navbar-brand fw-bold" href="{% url 'viagens:lista' %}">
+            <i class="bi bi-compass me-2"></i>Simulador de Roteiros
+        </a>
+        <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbarNav">
+            <span class="navbar-toggler-icon"></span>
+        </button>
+        <div class="collapse navbar-collapse" id="navbarNav">
+            <ul class="navbar-nav me-auto gap-1">
+                <li class="nav-item">
+                    <a class="nav-link {% if request.resolver_match.app_name == 'viagens' %}active{% endif %}" href="{% url 'viagens:lista' %}">
+                        <i class="bi bi-map me-1"></i>Minhas Viagens
+                    </a>
+                </li>
+                <li class="nav-item">
+                    <a class="nav-link {% if request.resolver_match.app_name == 'core' %}active{% endif %}" href="{% url 'core:veiculos' %}">
+                        <i class="bi bi-car-front me-1"></i>Meus Veículos
+                    </a>
+                </li>
+                <li class="nav-item">
+                    <a class="nav-link {% if request.resolver_match.app_name == 'lugares' %}active{% endif %}" href="{% url 'lugares:gerenciar' %}">
+                        <i class="bi bi-geo-alt me-1"></i>Cidades & Aeroportos
+                    </a>
+                </li>
+            </ul>
+            <div class="d-flex align-items-center text-light gap-3">
+                <a href="/admin/" class="btn btn-outline-light btn-sm"><i class="bi bi-gear me-1"></i>Admin</a>
+                <span class="small"><i class="bi bi-person-circle me-1"></i>{{ request.user.username }}</span>
+            </div>
+        </div>
+    </div>
+</nav>
+
+<div class="container-fluid px-4">
+    {% if messages %}
+        {% for msg in messages %}
+            <div class="alert alert-{{ msg.tags }} alert-dismissible fade show" role="alert">
+                {{ msg }}
+                <button type="button" class="btn-close" data-bs-dismiss="alert"></button>
+            </div>
+        {% endfor %}
+    {% endif %}
+    {% block content %}{% endblock %}
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
+{% block extra_js %}{% endblock %}
+</body>
+</html>

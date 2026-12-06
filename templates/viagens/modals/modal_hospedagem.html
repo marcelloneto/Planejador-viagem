@@ -1,0 +1,115 @@
+<div class="modal fade" id="modalNovaHospedagem" tabindex="-1">
+    <div class="modal-dialog modal-lg">
+        <div class="modal-content">
+            <form method="post" action="{% url 'viagens:add_hospedagem' viagem.id %}">
+                {% csrf_token %}
+                <div class="modal-header">
+                    <h5 class="modal-title"><i class="bi bi-building me-2"></i>Nova Hospedagem</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="alert alert-light border p-2 mb-3">
+                        <div class="d-flex justify-content-between align-items-center mb-1">
+                            <span class="small fw-bold text-primary">
+                                <i class="bi bi-stars me-1"></i>Preencher com IA a partir de print/foto
+                            </span>
+                            <span id="status-ia-hospedagem" class="small text-muted"></span>
+                        </div>
+                        <div class="input-group input-group-sm">
+                            <input type="file" id="input-foto-hospedagem" accept="image/*" class="form-control form-control-sm">
+                            <button type="button" id="btn-ler-foto-hospedagem" class="btn btn-outline-primary btn-sm">
+                                <i class="bi bi-cpu me-1"></i>Extrair Dados
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="row g-2 mb-2">
+                        <div class="col-md-4">
+                            <label class="form-label small fw-bold">Cidade</label>
+                            {{ form_hospedagem.cidade }}
+                        </div>
+                        <div class="col-md-8">
+                            <label class="form-label small fw-bold">Nome do Hotel / Acomodação</label>
+                            {{ form_hospedagem.nome }}
+                        </div>
+                    </div>
+                    <div class="mb-2">
+                        <label class="form-label small">Endereço</label>
+                        {{ form_hospedagem.endereco }}
+                    </div>
+                    <div class="row g-2 mb-2">
+                        {% if form_hospedagem.data_checkin %}
+                        <div class="col-md-3">
+                            <label class="form-label small fw-bold">Check-in (Data)</label>
+                            {{ form_hospedagem.data_checkin }}
+                        </div>
+                        {% endif %}
+                        <div class="col-md-3">
+                            <label class="form-label small fw-bold">Valor Diária (R$)</label>
+                            {{ form_hospedagem.valor_diaria }}
+                        </div>
+                        <div class="col-md-2">
+                            <label class="form-label small">Diárias Sim.</label>
+                            {{ form_hospedagem.quantidade_diarias }}
+                        </div>
+                        <div class="col-md-2">
+                            <label class="form-label small">Taxa Limp. (R$)</label>
+                            {{ form_hospedagem.taxa_limpeza_ou_servico }}
+                        </div>
+                        <div class="col-md-2">
+                            <label class="form-label small">Check-in / Out</label>
+                            <div class="d-flex gap-1">
+                                {{ form_hospedagem.horario_checkin }}
+                                {{ form_hospedagem.horario_checkout }}
+                            </div>
+                        </div>
+                    </div>
+                    <div class="row g-2 mb-2">
+                        <div class="col-md-4">
+                            <label class="form-label small">Regime Alimentação</label>
+                            {{ form_hospedagem.regime_alimentacao }}
+                        </div>
+                        <div class="col-md-3">
+                            <label class="form-label small">Dist. Praia (m)</label>
+                            {{ form_hospedagem.distancia_praia_m }}
+                        </div>
+                        <div class="col-md-3">
+                            <label class="form-label small">Dist. Centro (m)</label>
+                            {{ form_hospedagem.distancia_centro_m }}
+                        </div>
+                        <div class="col-md-2">
+                            <label class="form-label small">Nota (0-10)</label>
+                            {{ form_hospedagem.avaliacao_publica }}
+                        </div>
+                    </div>
+                    <div class="row g-2 mb-2">
+                        <div class="col-md-6">
+                            <label class="form-label small">Link da Reserva</label>
+                            {{ form_hospedagem.link_reserva }}
+                        </div>
+                        <div class="col-md-6">
+                            <label class="form-label small">URL Embed Mapa (iframe src)</label>
+                            {{ form_hospedagem.link_mapa_embed }}
+                        </div>
+                    </div>
+                    <div class="row g-2 align-items-center">
+                        <div class="col-md-9">
+                            <label class="form-label small">Observações</label>
+                            {{ form_hospedagem.observacoes }}
+                        </div>
+                        <div class="col-md-3 pt-3">
+                            <div class="form-check">
+                                {{ form_hospedagem.selecionado }}
+                                <label class="form-check-label small">Selecionar agora</label>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Cancelar</button>
+                    <button type="submit" class="btn btn-primary btn-sm">Salvar Hospedagem</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>

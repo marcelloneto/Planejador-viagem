@@ -1,0 +1,253 @@
+from datetime import date, datetime
+from decimal import Decimal
+
+from django.contrib.auth.models import User
+from django.test import TestCase
+from django.urls import reverse
+from django.utils.timezone import make_aware
+
+from core.models import Veiculo
+from lugares.models import Aeroporto, Cidade, RotaRodoviaria
+from viagens.models import Deslocamento, Hospedagem, LinkSalvo, Passeio, Viagem
+
+
+class ApiRestTests(TestCase):
+    def setUp(self):
+        self.user = User.objects.create_user(username="react_user", password="Password123!")
+        self.c_londrina = Cidade.objects.create(nome="Londrina", estado="PR")
+        self.c_recife = Cidade.objects.create(nome="Recife", estado="PE")
+
+    def test_fluxo_auth_me_login_logout(self):
+        resp_anon = self.client.get(reverse("api:auth_me"))
+        self.assertEqual(resp_anon.status_code, 200)
+        self.assertFalse(resp_anon.json()["authenticated"])
+
+        resp_fail = self.client.post(
+            reverse("api:auth_login"),
+            data={"username": "react_user", "password": "errada"},
+            content_type="application/json",
+        )
+        self.assertEqual(resp_fail.status_code, 401)
+
+        resp_ok = self.client.post(
+            reverse("api:auth_login"),
+            data={"username": "react_user", "password": "Password123!"},
+            content_type="application/json",
+        )
+        self.assertEqual(resp_ok.status_code, 200)
+        self.assertEqual(resp_ok.json()["user"]["username"], "react_user")
+
+        resp_me = self.client.get(reverse("api:auth_me"))
+        self.assertTrue(resp_me.json()["authenticated"])
+
+        resp_out = self.client.post(reverse("api:auth_logout"))
+        self.assertEqual(resp_out.status_code, 200)
+        self.assertFalse(self.client.get(reverse("api:auth_me")).json()["authenticated"])
+
+    def test_crud_veiculos_cidades_aeroportos_e_rota(self):
+        self.client.login(username="react_user", password="Password123!")
+
+        # Veículo
+        r_v = self.client.post(
+            reverse("api:veiculos_list"),
+            data={
+                "apelido": "Civic",
+                "modelo": "2022",
+                "tipo_combustivel": "FLEX",
+                "consumo_rodoviario_km_l": "13.50",
+                "consumo_alcool_rodoviario_km_l": "9.50",
+                "eh_proprio": True,
+                "ativo": True,
+            },
+            content_type="application/json",
+        )
+        self.assertEqual(r_v.status_code, 201)
+        vid = r_v.json()["id"]
+
+        r_vp = self.client.patch(
+            reverse("api:veiculos_detail", args=[vid]),
+            data={"apelido": "Civic Touring"},
+            content_type="application/json",
+        )
+        self.assertEqual(r_vp.status_code, 200)
+        self.assertEqual(r_vp.json()["apelido"], "Civic Touring")
+
+        # Cidade e Aeroporto
+        r_c = self.client.post(
+            reverse("api:cidades_list"),
+            data={"nome": "Maceió", "estado": "AL", "pais": "Brasil"},
+            content_type="application/json",
+        )
+        self.assertEqual(r_c.status_code, 201)
+        cid = r_c.json()["id"]
+
+        r_a = self.client.post(
+            reverse("api:aeroportos_list"),
+            data={"cidade": cid, "codigo_iata": "mcz", "nome": "Zumbi dos Palmares"},
+            content_type="application/json",
+        )
+        self.assertEqual(r_a.status_code, 201)
+        self.assertEqual(r_a.json()["codigo_iata"], "MCZ")
+
+        # Rota em cache
+        RotaRodoviaria.objects.create(
+            origem=self.c_londrina,
+            destino=self.c_recife,
+            distancia_km=Decimal("2650.0"),
+            duracao_horas=Decimal("32.00"),
+            valor_pedagios=Decimal("180.00"),
+            fonte_calculo="Manual",
+        )
+        r_rota = self.client.get(
+            reverse("api:rotas_calcular"),
+            {"origem_id": self.c_londrina.id, "destino_id": self.c_recife.id},
+        )
+        self.assertEqual(r_rota.status_code, 200)
+        data_rota = r_rota.json()
+        self.assertEqual(data_rota["distancia_km"], 2650.0)
+        self.assertTrue(data_rota["pedagios_disponiveis"])
+        self.assertIsNone(data_rota["aviso"])
+
+        # Mesma cidade retorna aviso
+        r_mesma = self.client.get(
+            reverse("api:rotas_calcular"),
+            {"origem_id": self.c_londrina.id, "destino_id": self.c_londrina.id},
+        )
+        self.assertEqual(r_mesma.status_code, 200)
+        self.assertEqual(r_mesma.json()["aviso"], "Origem e destino são a mesma cidade.")
+
+    def test_fluxo_completo_viagem_itens_toggle_e_importacao(self):
+        self.client.login(username="react_user", password="Password123!")
+
+        r_v = self.client.post(
+            reverse("api:viagens_list"),
+            data={
+                "titulo": "Recife React",
+                "qtd_viajantes": 2,
+                "preco_combustivel_padrao": "6.10",
+                "preco_alcool_padrao": "4.10",
+            },
+            content_type="application/json",
+        )
+        self.assertEqual(r_v.status_code, 201)
+        viagem_id = r_v.json()["id"]
+
+        # Criar deslocamento
+        r_d = self.client.post(
+            reverse("api:deslocamentos_create", args=[viagem_id]),
+            data={
+                "meio_transporte": "AVIAO",
+                "origem_cidade": self.c_londrina.id,
+                "destino_cidade": self.c_recife.id,
+                "data_hora_saida": "2027-04-14T08:00:00-03:00",
+                "data_hora_chegada": "2027-04-14T12:00:00-03:00",
+                "valor_passagem_unitaria": "450.00",
+                "taxas_extras": "100.00",
+                "selecionado": True,
+            },
+            content_type="application/json",
+        )
+        self.assertEqual(r_d.status_code, 201)
+        self.assertEqual(r_d.json()["simulacao"]["resumo"]["custo_deslocamentos"], 1000.0)
+
+        # Criar hospedagem sem data -> tentar ativar -> 400
+        r_h = self.client.post(
+            reverse("api:hospedagens_create", args=[viagem_id]),
+            data={
+                "cidade": self.c_recife.id,
+                "nome": "Hotel Boa Viagem",
+                "valor_diaria": "300.00",
+                "quantidade_diarias": 3,
+                "selecionado": False,
+            },
+            content_type="application/json",
+        )
+        self.assertEqual(r_h.status_code, 201)
+        hosp_data = r_h.json()["hospedagens"][0]
+        hosp_id = hosp_data["id"]
+        self.assertTrue(hosp_data["url_mapa_embed_efetiva"].startswith("https://"))
+        self.assertTrue(hosp_data["url_google_maps_externo"].startswith("https://www.google.com/maps/search/"))
+
+        r_t_fail = self.client.post(
+            reverse("api:viagens_toggle", args=[viagem_id]),
+            data={"tipo": "hospedagem", "id": hosp_id, "selecionado": True},
+            content_type="application/json",
+        )
+        self.assertEqual(r_t_fail.status_code, 400)
+
+        # Definir data e ativar
+        r_hp = self.client.patch(
+            reverse("api:hospedagens_detail", args=[viagem_id, hosp_id]),
+            data={"data_checkin": "2027-04-14", "selecionado": True},
+            content_type="application/json",
+        )
+        self.assertEqual(r_hp.status_code, 200)
+        self.assertEqual(r_hp.json()["simulacao"]["resumo"]["custo_hospedagens"], 900.0)
+
+        # Criar passeio e link
+        r_p = self.client.post(
+            reverse("api:passeios_create", args=[viagem_id]),
+            data={
+                "cidade": self.c_recife.id,
+                "nome": "Olinda Histórica",
+                "data_hora_inicio": "2027-04-15T09:00:00-03:00",
+                "duracao_horas": "3.0",
+                "custo_unitario": "60.00",
+                "custo_deslocamento_local": "30.00",
+                "selecionado": True,
+            },
+            content_type="application/json",
+        )
+        self.assertEqual(r_p.status_code, 201)
+        self.assertEqual(r_p.json()["simulacao"]["resumo"]["custo_passeios"], 150.0)
+
+        r_l = self.client.post(
+            reverse("api:links_create", args=[viagem_id]),
+            data={
+                "categoria": "GASTRONOMIA",
+                "titulo": "Restaurante Ponte Nova",
+                "url": "https://example.com/ponte-nova",
+            },
+            content_type="application/json",
+        )
+        self.assertEqual(r_l.status_code, 201)
+        self.assertEqual(len(r_l.json()["links_salvos"]), 1)
+
+        # Importar JSON via API
+        r_imp = self.client.post(
+            reverse("api:viagens_importar_json", args=[viagem_id]),
+            data={
+                "payload": {
+                    "hospedagens": [
+                        {
+                            "cidade_nome": "Recife",
+                            "cidade_estado": "PE",
+                            "nome": "Hotel Importado API",
+                            "valor_diaria": 420.0,
+                        }
+                    ]
+                }
+            },
+            content_type="application/json",
+        )
+        self.assertEqual(r_imp.status_code, 200)
+        self.assertEqual(r_imp.json()["contadores"]["hospedagem"], 1)
+
+    def test_endpoint_clima_viagem_respeita_permissao(self):
+        from unittest.mock import patch
+
+        outro = User.objects.create_user(username="intruso", password="Password123!")
+        viagem = Viagem.objects.create(titulo="Viagem Clima", criador=self.user, qtd_viajantes=2)
+
+        # Usuário sem acesso -> 403
+        self.client.login(username="intruso", password="Password123!")
+        resp_forb = self.client.get(reverse("api:viagens_clima", args=[viagem.id]))
+        self.assertEqual(resp_forb.status_code, 403)
+
+        # Criador -> 200
+        self.client.login(username="react_user", password="Password123!")
+        fake_clima = {"ok": True, "estadias_clima": [], "grade_clima": {}}
+        with patch("api.views.obter_clima_viagem", return_value=fake_clima):
+            resp_ok = self.client.get(reverse("api:viagens_clima", args=[viagem.id]))
+        self.assertEqual(resp_ok.status_code, 200)
+        self.assertTrue(resp_ok.json()["ok"])

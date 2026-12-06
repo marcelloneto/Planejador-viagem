@@ -1,0 +1,55 @@
+<div class="modal fade" id="modalNovoPasseio" tabindex="-1">
+    <div class="modal-dialog">
+        <div class="modal-content">
+            <form method="post" action="{% url 'viagens:add_passeio' viagem.id %}">
+                {% csrf_token %}
+                <div class="modal-header">
+                    <h5 class="modal-title"><i class="bi bi-camera me-2"></i>Novo Passeio / Atividade</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="mb-2">
+                        <label class="form-label small fw-bold">Cidade</label>
+                        {{ form_passeio.cidade }}
+                    </div>
+                    <div class="mb-2">
+                        <label class="form-label small fw-bold">Nome do Passeio</label>
+                        {{ form_passeio.nome }}
+                    </div>
+                    <div class="row g-2 mb-2">
+                        <div class="col-7">
+                            <label class="form-label small">Data/Hora Início</label>
+                            {{ form_passeio.data_hora_inicio }}
+                        </div>
+                        <div class="col-5">
+                            <label class="form-label small">Duração (horas)</label>
+                            {{ form_passeio.duracao_horas }}
+                        </div>
+                    </div>
+                    <div class="row g-2 mb-2">
+                        <div class="col-6">
+                            <label class="form-label small">Ingresso / Pessoa (R$)</label>
+                            {{ form_passeio.custo_unitario }}
+                        </div>
+                        <div class="col-6">
+                            <label class="form-label small">Deslocamento Local (R$)</label>
+                            {{ form_passeio.custo_deslocamento_local }}
+                        </div>
+                    </div>
+                    <div class="mb-2">
+                        <label class="form-label small">Link de Referência</label>
+                        {{ form_passeio.link_referencia }}
+                    </div>
+                    <div class="form-check mt-2">
+                        {{ form_passeio.selecionado }}
+                        <label class="form-check-label small">Ativo no cronograma</label>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button type="button" class="btn btn-secondary btn-sm" data-bs-dismiss="modal">Cancelar</button>
+                    <button type="submit" class="btn btn-primary btn-sm">Salvar Passeio</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>

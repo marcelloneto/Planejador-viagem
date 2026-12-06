@@ -1,0 +1,102 @@
+{% extends 'base/base.html' %}
+{% block title %}Cidades e Aeroportos{% endblock %}
+
+{% block content %}
+<div class="row g-4">
+    <div class="col-md-4">
+        <div class="card shadow-sm mb-3">
+            <div class="card-header bg-primary text-white fw-semibold">Nova Cidade</div>
+            <div class="card-body">
+                <form method="post">
+                    {% csrf_token %}
+                    <input type="hidden" name="tipo_form" value="cidade">
+                    {% if form_cidade.non_field_errors %}
+                    <div class="alert alert-danger py-1 small">{{ form_cidade.non_field_errors }}</div>
+                    {% endif %}
+                    <div class="mb-2">
+                        <label class="form-label small fw-bold" for="{{ form_cidade.nome.id_for_label }}">Nome da Cidade</label>
+                        {{ form_cidade.nome }}
+                        {% if form_cidade.nome.errors %}<div class="text-danger small">{{ form_cidade.nome.errors }}</div>{% endif %}
+                    </div>
+                    <div class="row g-2 mb-3">
+                        <div class="col-4">
+                            <label class="form-label small fw-bold" for="{{ form_cidade.estado.id_for_label }}">UF/Estado</label>
+                            {{ form_cidade.estado }}
+                            {% if form_cidade.estado.errors %}<div class="text-danger small">{{ form_cidade.estado.errors }}</div>{% endif %}
+                        </div>
+                        <div class="col-8">
+                            <label class="form-label small" for="{{ form_cidade.pais.id_for_label }}">País</label>
+                            {{ form_cidade.pais }}
+                            {% if form_cidade.pais.errors %}<div class="text-danger small">{{ form_cidade.pais.errors }}</div>{% endif %}
+                        </div>
+                    </div>
+                    <button type="submit" class="btn btn-primary btn-sm w-100">Adicionar Cidade</button>
+                </form>
+            </div>
+        </div>
+
+        <div class="card shadow-sm">
+            <div class="card-header bg-dark text-white fw-semibold">Novo Aeroporto</div>
+            <div class="card-body">
+                <form method="post">
+                    {% csrf_token %}
+                    <input type="hidden" name="tipo_form" value="aeroporto">
+                    {% if form_aeroporto.non_field_errors %}
+                    <div class="alert alert-danger py-1 small">{{ form_aeroporto.non_field_errors }}</div>
+                    {% endif %}
+                    <div class="mb-2">
+                        <label class="form-label small fw-bold" for="{{ form_aeroporto.cidade.id_for_label }}">Cidade</label>
+                        {{ form_aeroporto.cidade }}
+                        {% if form_aeroporto.cidade.errors %}<div class="text-danger small">{{ form_aeroporto.cidade.errors }}</div>{% endif %}
+                    </div>
+                    <div class="row g-2 mb-3">
+                        <div class="col-4">
+                            <label class="form-label small fw-bold" for="{{ form_aeroporto.codigo_iata.id_for_label }}">IATA</label>
+                            {{ form_aeroporto.codigo_iata }}
+                            {% if form_aeroporto.codigo_iata.errors %}<div class="text-danger small">{{ form_aeroporto.codigo_iata.errors }}</div>{% endif %}
+                        </div>
+                        <div class="col-8">
+                            <label class="form-label small fw-bold" for="{{ form_aeroporto.nome.id_for_label }}">Nome do Aeroporto</label>
+                            {{ form_aeroporto.nome }}
+                            {% if form_aeroporto.nome.errors %}<div class="text-danger small">{{ form_aeroporto.nome.errors }}</div>{% endif %}
+                        </div>
+                    </div>
+                    <button type="submit" class="btn btn-dark btn-sm w-100">Adicionar Aeroporto</button>
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <div class="col-md-8">
+        <div class="card shadow-sm">
+            <div class="card-header bg-white fw-semibold">Base Geográfica Cadastrada ({{ cidades|length }} cidades)</div>
+            <div class="card-body p-0">
+                <table class="table table-sm table-hover mb-0">
+                    <thead class="table-light">
+                        <tr>
+                            <th>Cidade</th>
+                            <th>Estado</th>
+                            <th>Aeroportos (IATA)</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for c in cidades %}
+                        <tr>
+                            <td><strong>{{ c.nome }}</strong></td>
+                            <td>{{ c.estado }}</td>
+                            <td>
+                                {% for a in c.aeroportos.all %}
+                                    <span class="badge bg-info text-dark me-1">{{ a.codigo_iata }} - {{ a.nome }}</span>
+                                {% empty %}
+                                    <span class="text-muted small">-</span>
+                                {% endfor %}
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}

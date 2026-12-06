@@ -1,0 +1,97 @@
+{% extends 'base/base.html' %}
+{% load static %}
+{% block title %}{{ titulo_pagina }}{% endblock %}
+
+{% block content %}
+<div class="row justify-content-center">
+    <div class="col-lg-8">
+        <div class="card shadow-sm">
+            <div class="card-header bg-dark text-white d-flex justify-content-between align-items-center">
+                <h5 class="mb-0"><i class="bi bi-pencil-square me-2"></i>{{ titulo_pagina }}</h5>
+                <div class="d-flex align-items-center gap-2">
+                    {% if tipo_item == 'deslocamento' %}
+                    <span id="status-rota-editar" class="small text-warning"></span>
+                    <button type="button" id="btn-recalcular-rota" class="btn btn-warning btn-sm">
+                        <i class="bi bi-arrow-clockwise me-1"></i>Recalcular Rota e Pedágios
+                    </button>
+                    {% endif %}
+                    <a href="{% url 'simulador:painel' viagem.id %}" class="btn btn-outline-light btn-sm">
+                        <i class="bi bi-arrow-left me-1"></i>Voltar ao Simulador
+                    </a>
+                </div>
+            </div>
+
+            <div class="card-body">
+                {% if form.errors %}
+                <div class="alert alert-danger py-2 small">
+                    <strong>Não foi possível salvar. Verifique os campos abaixo:</strong>
+                    {{ form.errors }}
+                </div>
+                {% endif %}
+
+                <form method="post" id="form-editar-item">
+                    {% csrf_token %}
+                    {% if tipo_item == 'deslocamento' %}
+                    <div class="border rounded p-2 mb-3 bg-light">
+                        <div class="d-flex flex-wrap align-items-center justify-content-between gap-2">
+                            <div class="d-flex align-items-center gap-2 flex-grow-1">
+                                <input type="file" id="input-foto-deslocamento-editar" accept="image/*" class="form-control form-control-sm" style="max-width: 320px;">
+                                <button type="button" id="btn-ler-foto-deslocamento-editar" class="btn btn-outline-primary btn-sm text-nowrap">
+                                    <i class="bi bi-magic me-1"></i>Preencher campos vazios com IA
+                                </button>
+                            </div>
+                            <span id="status-ia-deslocamento-editar" class="small text-muted"></span>
+                        </div>
+                    </div>
+                    {% endif %}
+
+                    <div class="row g-3">
+                        {% for field in form %}
+                        <div class="{% if field.name == 'observacoes' or field.name == 'descricao' or field.name == 'link_mapa_embed' or field.name == 'endereco' %}col-12{% else %}col-md-6{% endif %}" id="wrapper-{{ field.name }}">
+                            {% if field.field.widget.input_type == 'checkbox' %}
+                                <div class="form-check mt-4">
+                                    {{ field }}
+                                    <label class="form-check-label fw-semibold" for="{{ field.id_for_label }}">{{ field.label }}</label>
+                                </div>
+                            {% else %}
+                                <label class="form-label small fw-bold" for="{{ field.id_for_label }}">{{ field.label }}</label>
+                                {{ field }}
+                            {% endif %}
+                            {% if field.errors %}
+                                <div class="text-danger small mt-1">{{ field.errors }}</div>
+                            {% endif %}
+                        </div>
+                        {% endfor %}
+                    </div>
+
+                    <div class="d-flex justify-content-between align-items-center mt-4 pt-3 border-top">
+                        <button type="submit" class="btn btn-primary">
+                            <i class="bi bi-check-lg me-1"></i>Salvar Alterações
+                        </button>
+                        <a href="{% url 'simulador:painel' viagem.id %}" class="btn btn-outline-secondary">Cancelar</a>
+                    </div>
+                </form>
+
+                <hr class="my-4">
+                <form method="post" action="{% url url_excluir viagem.id item_id %}" onsubmit="return confirm('Tem certeza que deseja excluir este item permanentemente?');">
+                    {% csrf_token %}
+                    <button type="submit" class="btn btn-outline-danger btn-sm">
+                        <i class="bi bi-trash me-1"></i>Excluir este registro
+                    </button>
+                </form>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+{% if tipo_item == 'deslocamento' %}
+<script>
+    const URL_EXTRAIR_DESLOCAMENTO_IA = "{% url 'viagens:extrair_deslocamento_ia' viagem.id %}";
+    const URL_API_DISTANCIA = "{% url 'lugares:api_distancia' %}";
+    const CSRF_TOKEN = "{{ csrf_token }}";
+</script>
+<script src="{% static 'js/deslocamento_form.js' %}"></script>
+{% endif %}
+{% endblock %}

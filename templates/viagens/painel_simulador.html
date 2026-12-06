@@ -1,0 +1,433 @@
+{% extends 'base/base.html' %}
+{% load static %}
+{% block title %}Simulador - {{ viagem.titulo }}{% endblock %}
+
+{% block content %}
+<!-- Barra de feedback dinâmico (erros/avisos de API) -->
+<div id="simulador-alerta-dinamico" class="alert alert-danger alert-dismissible fade d-none py-2 small" role="alert">
+    <span id="simulador-alerta-texto"></span>
+    <button type="button" class="btn-close py-2" aria-label="Fechar" id="btn-fechar-alerta-dinamico"></button>
+</div>
+
+<!-- Barra Superior Fixa (Resumo Vivo) -->
+<div class="card shadow-sm mb-3 sticky-top" style="top: 10px; z-index: 1020;">
+    <div class="card-body py-2">
+        <div class="row align-items-center text-center text-md-start g-2">
+            <div class="col-md-2">
+                <h5 class="mb-0 fw-bold text-truncate" title="{{ viagem.titulo }}">{{ viagem.titulo }}</h5>
+                <small class="text-muted">{{ viagem.qtd_viajantes }} viajante(s)</small>
+            </div>
+            <div class="col-6 col-md-2">
+                <small class="text-muted d-block">Custo Total</small>
+                <strong class="text-success fs-5" id="resumo-total">R$ {{ simulacao.resumo.custo_total_geral|floatformat:2 }}</strong>
+            </div>
+            <div class="col-6 col-md-2">
+                <small class="text-muted d-block">Por Pessoa</small>
+                <strong class="text-primary fs-6" id="resumo-pessoa">R$ {{ simulacao.resumo.custo_por_pessoa|floatformat:2 }}</strong>
+            </div>
+            <div class="col-6 col-md-2">
+                <small class="text-muted d-block">Tempo Útil / Trânsito</small>
+                <span class="badge bg-success" id="resumo-util">{{ simulacao.resumo.tempo_total_util_h }}h útil</span>
+                <span class="badge bg-secondary" id="resumo-transito">{{ simulacao.resumo.tempo_total_transito_h }}h transp.</span>
+            </div>
+            <div class="col-6 col-md-2">
+                <small class="text-muted d-block">Distância Total</small>
+                <strong class="text-dark fs-6" id="resumo-km-total">{{ simulacao.resumo.km_total_geral }} km</strong>
+                <small class="text-muted d-block" style="font-size: 0.72rem;" id="resumo-km-carro">({{ simulacao.resumo.km_carro }} km carro)</small>
+            </div>
+            <div class="col-12 col-md-2 text-md-end mt-2 mt-md-0">
+                <button class="btn btn-outline-success btn-sm" data-bs-toggle="modal" data-bs-target="#modalImportarJson" title="Importar em lote via JSON">
+                    <i class="bi bi-filetype-json"></i> JSON
+                </button>
+                <button class="btn btn-outline-secondary btn-sm" data-bs-toggle="modal" data-bs-target="#modalConfigViagem" title="Configurações de Combustível e Viajantes">
+                    <i class="bi bi-sliders"></i> Config
+                </button>
+                <a href="/admin/viagens/" class="btn btn-outline-dark btn-sm" title="Gerenciar no Admin">
+                    <i class="bi bi-gear"></i>
+                </a>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Painel de Estadias Calculadas por Destino -->
+<div id="container-estadias" class="row g-2 mb-3"></div>
+
+<div class="row g-3">
+    <!-- Coluna Esquerda: Inventário Selecionável -->
+    <div class="col-lg-5">
+        <ul class="nav nav-tabs mb-3" role="tablist">
+            <li class="nav-item"><button class="nav-link active" data-bs-toggle="tab" data-bs-target="#tab-deslocamentos">Deslocamentos ({{ deslocamentos|length }})</button></li>
+            <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-hospedagens">Hospedagens ({{ hospedagens|length }})</button></li>
+            <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-passeios">Passeios ({{ passeios|length }})</button></li>
+            <li class="nav-item"><button class="nav-link" data-bs-toggle="tab" data-bs-target="#tab-links">Links ({{ links_salvos|length }})</button></li>
+        </ul>
+
+        <div class="tab-content">
+            <!-- Aba Deslocamentos -->
+            <div class="tab-pane fade show active" id="tab-deslocamentos">
+                <div class="d-flex justify-content-between align-items-center mb-2">
+                    <span class="small text-muted">Trechos cadastrados</span>
+                    <button class="btn btn-primary btn-sm" data-bs-toggle="modal" data-bs-target="#modalNovoDeslocamento">
+                        <i class="bi bi-plus-lg"></i> Novo Deslocamento
+                    </button>
+                </div>
+                {% for d in deslocamentos %}
+                <div class="card mb-2 shadow-sm {% if d.selecionado %}card-ativo{% else %}card-inativo{% endif %}" id="card-deslocamento-{{ d.id }}">
+                    <div class="card-body py-2 px-3">
+                        <div class="d-flex justify-content-between align-items-center">
+                            <div>
+                                <span class="badge bg-info text-dark me-1">{{ d.get_meio_transporte_display }}</span>
+                                <strong>{{ d.origem_cidade.nome }} → {{ d.destino_cidade.nome }}</strong>
+                                {% if d.distancia_km > 0 %}
+                                    <span class="badge bg-light text-dark border ms-1">{{ d.distancia_km }} km</span>
+                                {% endif %}
+                                <div class="small text-muted">
+                                    Saída: {{ d.data_hora_saida|date:"d/m H:i" }} | Chegada: {{ d.data_hora_chegada|date:"d/m H:i" }} ({{ d.duracao_horas }}h)
+                                </div>
+
+                                {% if d.meio_transporte == 'CARRO_PROPRIO' or d.meio_transporte == 'CARRO_ALUGADO' %}
+                                <div class="small mt-1 p-1 px-2 rounded bg-light border d-inline-block">
+                                    <span class="{% if d.tipo_combustivel == 'GASOLINA' %}fw-bold text-primary{% else %}text-muted{% endif %}">
+                                        Gasolina (R$ {{ d.preco_gasolina_efetivo|floatformat:2 }}/L · {{ d.consumo_gasolina_efetivo }} km/L): R$ {{ d.custo_gasolina_comparativo|floatformat:2 }}
+                                    </span>
+                                    <span class="mx-1">|</span>
+                                    <span class="{% if d.tipo_combustivel == 'ALCOOL' %}fw-bold text-success{% else %}text-muted{% endif %}">
+                                        Álcool (R$ {{ d.preco_alcool_efetivo|floatformat:2 }}/L · {{ d.consumo_alcool_efetivo }} km/L): R$ {{ d.custo_alcool_comparativo|floatformat:2 }}
+                                    </span>
+                                    {% if d.valor_pedagios > 0 %}
+                                        <span class="mx-1">|</span>
+                                        <span class="text-dark">Pedágios: R$ {{ d.valor_pedagios|floatformat:2 }}</span>
+                                    {% endif %}
+                                </div>
+                                {% endif %}
+                            </div>
+                            <div class="text-end">
+                                <div class="fw-bold text-dark mb-1">R$ {{ d.custo_total|floatformat:2 }}</div>
+                                <div class="d-flex align-items-center justify-content-end gap-2">
+                                    <a href="{% url 'viagens:editar_deslocamento' viagem.id d.id %}" class="btn btn-outline-secondary btn-sm py-0 px-1" title="Editar deslocamento">
+                                        <i class="bi bi-pencil"></i>
+                                    </a>
+                                    <div class="form-check form-switch mb-0">
+                                        <input class="form-check-input toggle-item" type="checkbox"
+                                               data-tipo="deslocamento" data-id="{{ d.id }}"
+                                               {% if d.selecionado %}checked{% endif %}>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                {% empty %}
+                <p class="text-muted small">Nenhum deslocamento cadastrado.</p>
+                {% endfor %}
+            </div>
+
+            <!-- Aba Hospedagens -->
+            <div class="tab-pane fade" id="tab-hospedagens">
+                <div class="d-flex justify-content-between align-items-center mb-2">
+                    <span class="small text-muted">Opções de estadia</span>
+                    <button class="btn btn-primary btn-sm" data-bs-toggle="modal" data-bs-target="#modalNovaHospedagem">
+                        <i class="bi bi-plus-lg"></i> Nova Hospedagem
+                    </button>
+                </div>
+                {% for h in hospedagens %}
+                <div class="card mb-2 shadow-sm {% if h.selecionado %}card-ativo{% else %}card-inativo{% endif %}" id="card-hospedagem-{{ h.id }}">
+                    <div class="card-body py-2 px-3">
+                        <div class="d-flex justify-content-between align-items-start">
+                            <div>
+                                <span class="badge bg-warning text-dark">Score: {{ h.score_atual }}/10</span>
+                                <span class="badge bg-secondary">{{ h.cidade.nome }}</span>
+                                <strong class="d-block mt-1">{{ h.nome }}</strong>
+                                <div class="small text-muted">
+                                    Nota: {{ h.avaliacao_publica }} | {{ h.get_regime_alimentacao_display }}
+                                    {% if h.distancia_praia_m != None %}| Praia: {{ h.distancia_praia_m }}m{% endif %}
+                                </div>
+                                <div class="small text-muted">
+                                    {% if h.data_checkin %}
+                                        <span class="text-primary fw-semibold">{{ h.data_checkin|date:"d/m" }} a {{ h.data_checkout_calculada|date:"d/m" }}</span> |
+                                    {% else %}
+                                        <span class="badge bg-light text-danger border">Sem data definida (não contabilizado)</span> |
+                                    {% endif %}
+                                    Check-in: {{ h.horario_checkin|time:"H:i" }} | Check-out: {{ h.horario_checkout|time:"H:i" }}
+                                </div>
+                                <div class="mt-1 d-flex align-items-center gap-2">
+                                    <label class="small mb-0">Diárias:</label>
+                                    <input type="number" min="1" value="{{ h.quantidade_diarias }}"
+                                           data-valor-anterior="{{ h.quantidade_diarias }}"
+                                           class="form-control form-control-sm input-diarias-hotel"
+                                           style="width: 65px;" data-hotel-id="{{ h.id }}">
+                                    {% if h.link_mapa_embed %}
+                                    <button type="button" class="btn btn-outline-secondary btn-sm py-0 btn-ver-mapa"
+                                            data-nome="{{ h.nome }}" data-url="{{ h.link_mapa_embed }}">
+                                        <i class="bi bi-geo-alt"></i> Mapa
+                                    </button>
+                                    {% endif %}
+                                </div>
+                            </div>
+                            <div class="text-end">
+                                <div class="small text-muted">R$ {{ h.valor_diaria|floatformat:2 }}/noite</div>
+                                <div class="fw-bold text-dark mb-1" id="custo-hotel-{{ h.id }}">R$ {{ h.custo_total|floatformat:2 }}</div>
+                                <div class="d-flex align-items-center justify-content-end gap-2">
+                                    <a href="{% url 'viagens:editar_hospedagem' viagem.id h.id %}" class="btn btn-outline-secondary btn-sm py-0 px-1" title="Editar hospedagem">
+                                        <i class="bi bi-pencil"></i>
+                                    </a>
+                                    <div class="form-check form-switch mb-0">
+                                        <input class="form-check-input toggle-item" type="checkbox"
+                                               data-tipo="hospedagem" data-id="{{ h.id }}"
+                                               {% if h.selecionado and h.data_checkin %}checked{% endif %}
+                                               {% if not h.data_checkin %}disabled title="Edite o hotel e defina a data de entrada para ativá-lo"{% endif %}>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                {% empty %}
+                <p class="text-muted small">Nenhuma hospedagem cadastrada.</p>
+                {% endfor %}
+            </div>
+
+            <!-- Aba Passeios -->
+            <div class="tab-pane fade" id="tab-passeios">
+                <div class="d-flex justify-content-between align-items-center mb-2">
+                    <span class="small text-muted">Atividades e atrativos</span>
+                    <button class="btn btn-primary btn-sm" data-bs-toggle="modal" data-bs-target="#modalNovoPasseio">
+                        <i class="bi bi-plus-lg"></i> Novo Passeio
+                    </button>
+                </div>
+                {% for p in passeios %}
+                <div class="card mb-2 shadow-sm {% if p.selecionado %}card-ativo{% else %}card-inativo{% endif %}" id="card-passeio-{{ p.id }}">
+                    <div class="card-body py-2 px-3">
+                        <div class="d-flex justify-content-between align-items-center">
+                            <div>
+                                <span class="badge bg-success">{{ p.cidade.nome }}</span>
+                                <strong>{{ p.nome }}</strong>
+                                <div class="small text-muted">{{ p.data_hora_inicio|date:"d/m H:i" }} ({{ p.duracao_horas }}h)</div>
+                            </div>
+                            <div class="text-end">
+                                <div class="fw-bold text-dark mb-1">R$ {{ p.custo_total|floatformat:2 }}</div>
+                                <div class="d-flex align-items-center justify-content-end gap-2">
+                                    <a href="{% url 'viagens:editar_passeio' viagem.id p.id %}" class="btn btn-outline-secondary btn-sm py-0 px-1" title="Editar passeio">
+                                        <i class="bi bi-pencil"></i>
+                                    </a>
+                                    <div class="form-check form-switch mb-0">
+                                        <input class="form-check-input toggle-item" type="checkbox"
+                                               data-tipo="passeio" data-id="{{ p.id }}"
+                                               {% if p.selecionado %}checked{% endif %}>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                {% empty %}
+                <p class="text-muted small">Nenhum passeio cadastrado.</p>
+                {% endfor %}
+            </div>
+
+            <!-- Aba Links Salvos -->
+            <div class="tab-pane fade" id="tab-links">
+                <div class="d-flex justify-content-between align-items-center mb-2">
+                    <span class="small text-muted">Referências e ofertas</span>
+                    <button class="btn btn-primary btn-sm" data-bs-toggle="modal" data-bs-target="#modalNovoLink">
+                        <i class="bi bi-plus-lg"></i> Salvar Link
+                    </button>
+                </div>
+                {% for lk in links_salvos %}
+                <div class="card mb-2 shadow-sm">
+                    <div class="card-body py-2 px-3 d-flex justify-content-between align-items-center">
+                        <div>
+                            <span class="badge bg-dark">{{ lk.get_categoria_display }}</span>
+                            <a href="{{ lk.url }}" target="_blank" rel="noopener noreferrer" class="fw-semibold text-decoration-none ms-1">{{ lk.titulo }}</a>
+                            {% if lk.observacoes %}<div class="small text-muted">{{ lk.observacoes }}</div>{% endif %}
+                        </div>
+                        <div class="d-flex align-items-center gap-2">
+                            {% if lk.valor_referencia %}<span class="badge bg-light text-dark border">R$ {{ lk.valor_referencia|floatformat:2 }}</span>{% endif %}
+                            <a href="{% url 'viagens:editar_link' viagem.id lk.id %}" class="btn btn-outline-secondary btn-sm py-0 px-1" title="Editar link">
+                                <i class="bi bi-pencil"></i>
+                            </a>
+                        </div>
+                    </div>
+                </div>
+                {% empty %}
+                <p class="text-muted small">Nenhum link salvo nesta viagem.</p>
+                {% endfor %}
+            </div>
+        </div>
+    </div>
+
+    <!-- Coluna Direita: Telemetria de Quilometragem + Cronograma de 24 Divisões por Dia -->
+    <div class="col-lg-7">
+        <div id="painel-distancias-periodo"></div>
+
+        <div class="card shadow-sm">
+            <div class="card-header bg-white fw-semibold d-flex justify-content-between align-items-center">
+                <span><i class="bi bi-calendar3 me-2"></i>Cronograma Dinâmico (24h por dia)</span>
+                <div class="small">
+                    <span class="badge bg-primary">Trânsito</span>
+                    <span class="badge bg-success">Passeio</span>
+                    <span class="badge bg-warning text-dark">Hotel</span>
+                    <span class="badge bg-light text-dark border">Livre no destino</span>
+                </div>
+            </div>
+            <div class="card-body p-2 overflow-auto">
+                <div id="grade-cronograma-24h" class="d-flex gap-2"></div>
+            </div>
+        </div>
+    </div>
+</div>
+
+{% include 'viagens/modals/modal_importar_json.html' %}
+{% include 'viagens/modals/modal_mapa.html' %}
+{% include 'viagens/modals/modal_deslocamento.html' %}
+{% include 'viagens/modals/modal_hospedagem.html' %}
+{% include 'viagens/modals/modal_passeio.html' %}
+{% include 'viagens/modals/modal_link.html' %}
+
+<div class="modal fade" id="modalConfigViagem" tabindex="-1">
+    <div class="modal-dialog modal-sm">
+        <form method="post" action="{% url 'viagens:configuracoes' viagem.id %}" class="modal-content">
+            {% csrf_token %}
+            <div class="modal-header py-2">
+                <h6 class="modal-title">Configurações da Viagem</h6>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body">
+                <div class="mb-2">
+                    <label class="form-label small fw-bold" for="cfg-gasolina">Gasolina Padrão (R$/L)</label>
+                    <input type="text" id="cfg-gasolina" name="preco_combustivel_padrao" class="form-control form-control-sm" value="{{ viagem.preco_combustivel_padrao }}">
+                </div>
+                <div class="mb-2">
+                    <label class="form-label small fw-bold" for="cfg-alcool">Álcool Padrão (R$/L)</label>
+                    <input type="text" id="cfg-alcool" name="preco_alcool_padrao" class="form-control form-control-sm" value="{{ viagem.preco_alcool_padrao }}">
+                </div>
+                <div class="mb-2">
+                    <label class="form-label small fw-bold" for="cfg-viajantes">Qtd. Viajantes</label>
+                    <input type="number" id="cfg-viajantes" name="qtd_viajantes" min="1" class="form-control form-control-sm" value="{{ viagem.qtd_viajantes }}">
+                </div>
+            </div>
+            <div class="modal-footer py-1">
+                <button type="submit" class="btn btn-primary btn-sm w-100">Salvar Padrões</button>
+            </div>
+        </form>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+{{ simulacao|json_script:"simulacao-data" }}
+<script>
+    const VIAGEM_ID = {{ viagem.id }};
+    const CSRF_TOKEN = "{{ csrf_token }}";
+    const URL_EXTRAIR_HOSPEDAGEM_IA = "{% url 'viagens:extrair_hospedagem_ia' viagem.id %}";
+    const URL_EXTRAIR_DESLOCAMENTO_IA = "{% url 'viagens:extrair_deslocamento_ia' viagem.id %}";
+    const URL_API_DISTANCIA = "{% url 'lugares:api_distancia' %}";
+
+    document.addEventListener("DOMContentLoaded", () => {
+        const modalHospedagem = document.getElementById("modalNovaHospedagem");
+        const formHospedagem = modalHospedagem ? modalHospedagem.querySelector("form") : null;
+        const btnLerFoto = document.getElementById("btn-ler-foto-hospedagem");
+        const inputFoto = document.getElementById("input-foto-hospedagem");
+        const statusIa = document.getElementById("status-ia-hospedagem");
+
+        if (modalHospedagem && inputFoto && statusIa) {
+            modalHospedagem.addEventListener("shown.bs.modal", () => {
+                inputFoto.value = "";
+                statusIa.textContent = "";
+            });
+        }
+
+        if (!btnLerFoto || !inputFoto || !formHospedagem) return;
+
+        const getCampo = (nome) => formHospedagem.querySelector(`[name="${nome}"]`);
+
+        btnLerFoto.addEventListener("click", async () => {
+            if (!inputFoto.files || !inputFoto.files[0]) {
+                statusIa.textContent = "Selecione uma imagem primeiro.";
+                return;
+            }
+
+            const camposExistentes = {};
+            const nomesCampos = [
+                "nome",
+                "endereco",
+                "data_checkin",
+                "valor_diaria",
+                "quantidade_diarias",
+                "regime_alimentacao",
+                "avaliacao_publica",
+            ];
+            for (const nome of nomesCampos) {
+                const el = getCampo(nome);
+                if (el && el.value && String(el.value).trim() !== "" && el.value !== "0" && el.value !== "0.00") {
+                    camposExistentes[nome] = el.value;
+                }
+            }
+            const cidadeEl = getCampo("cidade");
+            if (cidadeEl && cidadeEl.value && cidadeEl.selectedOptions[0]) {
+                camposExistentes["cidade_nome"] = cidadeEl.selectedOptions[0].textContent.trim();
+            }
+
+            const formData = new FormData();
+            formData.append("imagem", inputFoto.files[0]);
+            formData.append("campos_existentes", JSON.stringify(camposExistentes));
+
+            btnLerFoto.disabled = true;
+            statusIa.textContent = "Analisando imagem...";
+
+            try {
+                const resp = await fetch(URL_EXTRAIR_HOSPEDAGEM_IA, {
+                    method: "POST",
+                    headers: { "X-CSRFToken": CSRF_TOKEN },
+                    body: formData,
+                });
+                const data = await resp.json();
+
+                if (!resp.ok || !data.ok) {
+                    statusIa.textContent = `Erro: ${data.erro || "Falha na leitura"}`;
+                    return;
+                }
+
+                const d = data.dados || {};
+                const setVal = (nomeCampo, val) => {
+                    const el = getCampo(nomeCampo);
+                    if (el && val !== null && val !== undefined && val !== "") {
+                        el.value = String(val);
+                        el.dispatchEvent(new Event("change", { bubbles: true }));
+                    }
+                };
+
+                setVal("nome", d.nome);
+                if (d.cidade_id) setVal("cidade", d.cidade_id);
+                setVal("endereco", d.endereco);
+                setVal("data_checkin", d.data_checkin);
+                setVal("valor_diaria", d.valor_diaria);
+                setVal("quantidade_diarias", d.quantidade_diarias);
+                setVal("regime_alimentacao", d.regime_alimentacao);
+                setVal("avaliacao_publica", d.avaliacao_publica);
+
+                if (d.observacoes) {
+                    const obsEl = getCampo("observacoes");
+                    if (obsEl) {
+                        obsEl.value = obsEl.value ? `${obsEl.value}\n${d.observacoes}` : d.observacoes;
+                    }
+                }
+
+                statusIa.textContent = "";
+                const okSpan = document.createElement("span");
+                okSpan.className = "text-success fw-semibold";
+                okSpan.textContent = "Campos preenchidos! Confira e salve.";
+                statusIa.appendChild(okSpan);
+            } catch (err) {
+                console.error(err);
+                statusIa.textContent = "Erro de comunicação com o servidor.";
+            } finally {
+                btnLerFoto.disabled = false;
+            }
+        });
+    });
+</script>
+<script src="{% static 'js/simulador.js' %}"></script>
+<script src="{% static 'js/deslocamento_form.js' %}"></script>
+{% endblock %}

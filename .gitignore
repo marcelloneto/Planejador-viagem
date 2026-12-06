@@ -1,0 +1,30 @@
+# Ambientes virtuais e Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Segredos e variáveis de ambiente
+.env
+.env.*
+!.env.example
+
+# Banco local / testes / mídia / estáticos coletados
+*.sqlite3
+staticfiles/
+media/
+
+# Frontend React
+frontend/node_modules/
+frontend/dist/
+
+# IDEs e SO
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
