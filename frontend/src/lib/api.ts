@@ -41,6 +41,7 @@ export async function apiRequest<T>(
     method?: string;
     body?: unknown;
     isFormData?: boolean;
+    signal?: AbortSignal;
   } = {}
 ): Promise<T> {
   const method = (options.method || 'GET').toUpperCase();
@@ -65,6 +66,7 @@ export async function apiRequest<T>(
     method,
     headers,
     body,
+    signal: options.signal,
     credentials: 'include',
   });
 

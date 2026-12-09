@@ -4,11 +4,13 @@ from decimal import Decimal
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
+from django.db import transaction
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 
 from lugares.models import Cidade, RotaRodoviaria
 from lugares.services import obter_ou_calcular_rota
+from simulador.planejamento import ConflitoAgenda, salvar_item_agendado
 from .forms import (
     DeslocamentoForm,
     HospedagemForm,
@@ -32,6 +34,18 @@ MIME_TYPES_IMAGEM_PERMITIDOS = {
     "image/webp",
     "image/gif",
 }
+
+
+def _salvar_agenda_classica(request, viagem, form, item):
+    ids = request.POST.get('substituir_conflitos', '').split(',')
+    try:
+        salvar_item_agendado(item, [int(pk) for pk in ids if pk.isascii() and pk.isdecimal() and len(pk) <= 19])
+    except ConflitoAgenda as exc:
+        return render(request, 'viagens/conflito_agenda.html', {
+            'viagem': viagem, 'form': form, 'conflitos': exc.conflitos,
+            'ids': ','.join(str(item['id']) for item in exc.conflitos),
+        }, status=409)
+    return None
 
 
 def _validar_upload_imagem_ia(request):
@@ -132,8 +146,9 @@ def importar_json_viagem(request, viagem_id):
 
 
 @login_required
+@transaction.atomic
 def adicionar_deslocamento(request, viagem_id):
-    viagem = get_object_or_404(Viagem, id=viagem_id)
+    viagem = get_object_or_404(Viagem.objects.select_for_update(), id=viagem_id)
     if not viagem.usuario_tem_acesso(request.user):
         return redirect('viagens:lista')
 
@@ -150,7 +165,9 @@ def adicionar_deslocamento(request, viagem_id):
                     if not obj.valor_pedagios or obj.valor_pedagios <= 0:
                         obj.valor_pedagios = rota['valor_pedagios']
 
-            obj.save()
+            conflito = _salvar_agenda_classica(request, viagem, form, obj)
+            if conflito is not None:
+                return conflito
             messages.success(request, "Deslocamento adicionado!")
         else:
             messages.error(request, f"Erro ao salvar deslocamento: {formatar_erros_form(form)}")
@@ -158,8 +175,9 @@ def adicionar_deslocamento(request, viagem_id):
 
 
 @login_required
+@transaction.atomic
 def editar_deslocamento(request, viagem_id, deslocamento_id):
-    viagem = get_object_or_404(Viagem, id=viagem_id)
+    viagem = get_object_or_404(Viagem.objects.select_for_update(), id=viagem_id)
     if not viagem.usuario_tem_acesso(request.user):
         return redirect('viagens:lista')
 
@@ -169,12 +187,16 @@ def editar_deslocamento(request, viagem_id, deslocamento_id):
         if form.is_valid():
             obj = form.save(commit=False)
 
+            conflito = _salvar_agenda_classica(request, viagem, form, obj)
+            if conflito is not None:
+                return conflito
             if obj.meio_transporte in [Deslocamento.MeioTransporte.CARRO_PROPRIO, Deslocamento.MeioTransporte.CARRO_ALUGADO]:
                 if not obj.distancia_km or obj.distancia_km <= 0:
                     rota = obter_ou_calcular_rota(obj.origem_cidade, obj.destino_cidade)
                     obj.distancia_km = rota['distancia_km']
                     if not obj.valor_pedagios or obj.valor_pedagios <= 0:
                         obj.valor_pedagios = rota['valor_pedagios']
+                    obj.save(update_fields=['distancia_km', 'valor_pedagios'])
                 else:
                     RotaRodoviaria.objects.update_or_create(
                         origem=obj.origem_cidade,
@@ -186,7 +208,6 @@ def editar_deslocamento(request, viagem_id, deslocamento_id):
                         }
                     )
 
-            obj.save()
             messages.success(request, "Deslocamento atualizado com sucesso!")
             return redirect('simulador:painel', viagem_id=viagem.id)
         messages.error(request, f"Erro ao atualizar: {formatar_erros_form(form)}")
@@ -214,8 +235,9 @@ def excluir_deslocamento(request, viagem_id, deslocamento_id):
 
 
 @login_required
+@transaction.atomic
 def adicionar_hospedagem(request, viagem_id):
-    viagem = get_object_or_404(Viagem, id=viagem_id)
+    viagem = get_object_or_404(Viagem.objects.select_for_update(), id=viagem_id)
     if not viagem.usuario_tem_acesso(request.user):
         return redirect('viagens:lista')
 
@@ -224,7 +246,9 @@ def adicionar_hospedagem(request, viagem_id):
         if form.is_valid():
             obj = form.save(commit=False)
             obj.viagem = viagem
-            obj.save()
+            conflito = _salvar_agenda_classica(request, viagem, form, obj)
+            if conflito is not None:
+                return conflito
             messages.success(request, "Hospedagem adicionada!")
         else:
             messages.error(request, f"Erro ao salvar hospedagem: {formatar_erros_form(form)}")
@@ -232,8 +256,9 @@ def adicionar_hospedagem(request, viagem_id):
 
 
 @login_required
+@transaction.atomic
 def editar_hospedagem(request, viagem_id, hospedagem_id):
-    viagem = get_object_or_404(Viagem, id=viagem_id)
+    viagem = get_object_or_404(Viagem.objects.select_for_update(), id=viagem_id)
     if not viagem.usuario_tem_acesso(request.user):
         return redirect('viagens:lista')
 
@@ -241,7 +266,9 @@ def editar_hospedagem(request, viagem_id, hospedagem_id):
     if request.method == 'POST':
         form = HospedagemForm(request.POST, instance=hospedagem)
         if form.is_valid():
-            form.save()
+            conflito = _salvar_agenda_classica(request, viagem, form, form.save(commit=False))
+            if conflito is not None:
+                return conflito
             messages.success(request, "Hospedagem atualizada!")
             return redirect('simulador:painel', viagem_id=viagem.id)
         messages.error(request, f"Erro ao atualizar: {formatar_erros_form(form)}")

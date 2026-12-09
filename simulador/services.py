@@ -5,6 +5,7 @@ from decimal import Decimal
 from django.utils.timezone import localtime
 
 from viagens.models import Viagem
+from .planejamento import avisos_planejamento, cobertura_hospedagens
 
 
 def _hospedagem_sobrepoe_estadia(hospedagem, data_inicio, data_fim) -> bool:
@@ -23,6 +24,7 @@ def calcular_simulacao_viagem(
     deslocamentos=None,
     hospedagens=None,
     passeios=None,
+    incluir_cronograma=True,
 ) -> dict:
     if deslocamentos is None:
         deslocamentos = list(
@@ -71,6 +73,8 @@ def calcular_simulacao_viagem(
         cidade_atual = trecho_chegada.destino_cidade
         dt_chegada = localtime(trecho_chegada.data_hora_chegada)
         dt_saida = localtime(trecho_saida.data_hora_saida)
+        if dt_saida < dt_chegada or trecho_saida.origem_cidade_id != cidade_atual.id:
+            continue
 
         horas_no_local = max(0.0, round((dt_saida - dt_chegada).total_seconds() / 3600, 2))
         tempo_total_util_h += horas_no_local
@@ -86,12 +90,13 @@ def calcular_simulacao_viagem(
             and _hospedagem_sobrepoe_estadia(h, data_inicio_estadia, data_fim_estadia)
         ]
         diarias_selecionadas = sum(h.quantidade_diarias for h in hoteis_cidade)
+        noites_cobertas = cobertura_hospedagens(hoteis_cidade, data_inicio_estadia, data_fim_estadia)
 
         alertas = []
-        if diarias_selecionadas < noites_reais:
-            alertas.append(f"Faltam {noites_reais - diarias_selecionadas} diária(s) selecionada(s).")
-        elif diarias_selecionadas > noites_reais:
-            alertas.append(f"Há {diarias_selecionadas - noites_reais} diária(s) a mais que o período.")
+        if noites_cobertas < noites_reais:
+            alertas.append(f"Faltam hospedagens para {noites_reais - noites_cobertas} noite(s) da estadia.")
+        if diarias_selecionadas > noites_cobertas:
+            alertas.append(f"Há {diarias_selecionadas - noites_cobertas} diária(s) sobrepostas ou fora da estadia.")
 
         if hoteis_cidade:
             hoteis_ordenados = sorted(
@@ -123,6 +128,7 @@ def calcular_simulacao_viagem(
             'dias_equivalentes': round(horas_no_local / 24, 1),
             'noites_reais': noites_reais,
             'diarias_selecionadas': diarias_selecionadas,
+            'noites_cobertas': noites_cobertas,
             'alertas': alertas,
         })
 
@@ -139,7 +145,10 @@ def calcular_simulacao_viagem(
         scores_hospedagens[h.id] = h.calcular_score_relativo(menor, maior)
 
     # 4. Cronograma de 24 Divisões por Dia (00h a 23h)
-    cronograma_dias = _gerar_grade_24h(deslocamentos_ativos, passeios_ativos, hospedagens_ativas)
+    cronograma_dias = (
+        _gerar_grade_24h(deslocamentos_ativos, passeios_ativos, hospedagens_ativas)
+        if incluir_cronograma else []
+    )
 
     # 5. Métricas Consolidadas de Quilometragem (Trecho, Dia, Período, Total)
     distancias = _calcular_metricas_distancia(deslocamentos_ativos, passeios_ativos)
@@ -161,6 +170,7 @@ def calcular_simulacao_viagem(
         'scores_hospedagens': scores_hospedagens,
         'cronograma_dias': cronograma_dias,
         'distancias': distancias,
+        'avisos_planejamento': avisos_planejamento(viagem, deslocamentos_ativos, hospedagens_ativas),
     }
 
 

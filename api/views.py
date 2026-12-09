@@ -9,22 +9,31 @@ from django.contrib.auth import authenticate, get_user_model, login, logout
 from django.contrib.auth.password_validation import validate_password
 from django.core.exceptions import ValidationError as DjangoValidationError
 from django.core.validators import validate_email
+from django.db import transaction
 from django.db.models import Count
 from django.db.models.deletion import ProtectedError
 from django.shortcuts import get_object_or_404
 from django.views.decorators.csrf import ensure_csrf_cookie
 from django.utils.decorators import method_decorator
+from django.utils.dateparse import parse_datetime
+from django.utils.timezone import is_naive, make_aware
 from rest_framework import status
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
+from rest_framework.exceptions import ValidationError
+from rest_framework.throttling import UserRateThrottle
 
 from core.models import Veiculo
 from lugares.models import Aeroporto, Cidade, RotaRodoviaria
 from lugares.services import obter_ou_calcular_rota
 from lugares.services_clima import obter_clima_viagem
+from lugares.services_places import buscar_places, TIPOS_TERMINAL
+from simulador.planejamento import (
+    ConflitoAgenda, aviso_localizacao, conflito_item, local_previsto, substituir_sobreposicoes,
+)
 from simulador.services import calcular_simulacao_viagem
-from viagens.models import Deslocamento, Hospedagem, LinkSalvo, Passeio, Viagem
+from viagens.models import CenarioViagem, Deslocamento, Hospedagem, LinkSalvo, Passeio, Viagem
 from viagens.services_ia import extrair_deslocamento_de_imagem, extrair_hospedagem_de_imagem
 from viagens.services_importacao import importar_dados_viagem
 from viagens.views import MAX_IMAGEM_IA_BYTES, MIME_TYPES_IMAGEM_PERMITIDOS
@@ -43,11 +52,34 @@ from .serializers import (
 logger = logging.getLogger(__name__)
 
 
-def _obter_viagem_autorizada(user, viagem_id: int) -> Viagem | None:
-    viagem = get_object_or_404(Viagem, id=viagem_id)
+def _obter_viagem_autorizada(user, viagem_id: int, bloquear=False) -> Viagem | None:
+    viagens = Viagem.objects.select_for_update() if bloquear else Viagem.objects.all()
+    viagem = get_object_or_404(viagens, id=viagem_id)
     if not viagem.usuario_tem_acesso(user):
         return None
     return viagem
+
+
+def _validar_agenda(item, dados):
+    ids = dados.get('substituir_conflitos', [])
+    if not isinstance(ids, list) or any(type(pk) is not int or pk < 1 for pk in ids):
+        raise ValidationError({'substituir_conflitos': 'Informe os IDs dos conflitos que deseja substituir.'})
+    try:
+        substituir_sobreposicoes(item, ids)
+    except ConflitoAgenda as exc:
+        return Response({
+            'codigo': 'sobreposicao_agenda',
+            'erro': str(exc),
+            'conflitos': exc.conflitos,
+        }, status=status.HTTP_409_CONFLICT)
+    return None
+
+
+def _item_agendado(serializer, viagem):
+    item = serializer.instance or serializer.Meta.model(viagem=viagem)
+    for campo, valor in serializer.validated_data.items():
+        setattr(item, campo, valor)
+    return item
 
 
 def _montar_payload_viagem_completa(viagem: Viagem) -> dict:
@@ -332,6 +364,28 @@ class AeroportoDetailView(APIView):
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
+class BuscaPlacesThrottle(UserRateThrottle):
+    rate = '20/min'
+    scope = 'lugares_places'
+
+
+class BuscaPlacesView(APIView):
+    throttle_classes = [BuscaPlacesThrottle]
+
+    def get(self, request):
+        consulta = request.query_params.get('q', '').strip()
+        tipo = request.query_params.get('tipo', '')
+        if not 3 <= len(consulta) <= 180 or (tipo and tipo not in TIPOS_TERMINAL):
+            return Response({'erro': 'Informe uma busca de 3 a 180 caracteres e um tipo válido.'}, status=400)
+        try:
+            resultados = buscar_places(consulta, tipo)
+        except ValueError as exc:
+            return Response({'erro': str(exc)}, status=503)
+        except RuntimeError as exc:
+            return Response({'erro': str(exc)}, status=502)
+        return Response({'resultados': resultados})
+
+
 class RotaCalcularView(APIView):
     def get(self, request):
         origem_id = request.GET.get('origem_id')
@@ -367,7 +421,7 @@ class ViagemListCreateView(APIView):
     def get(self, request):
         viagens = (
             Viagem.acessiveis_por(request.user)
-            .select_related('criador')
+            .select_related('criador', 'cidade_origem')
             .annotate(
                 total_deslocamentos=Count('deslocamentos', distinct=True),
                 total_hospedagens=Count('hospedagens', distinct=True),
@@ -409,9 +463,96 @@ class ViagemDetailView(APIView):
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
-class ViagemDeslocamentoCreateView(APIView):
-    def post(self, request, viagem_id):
+class ViagemLocalPrevistoView(APIView):
+    def get(self, request, viagem_id):
         viagem = _obter_viagem_autorizada(request.user, viagem_id)
+        if viagem is None:
+            return Response({'erro': 'Sem permissão.'}, status=403)
+        try:
+            raw = request.query_params.get('momento', '')
+            momento = parse_datetime(raw) if raw else None
+            if raw and momento is None:
+                raise ValueError
+            if momento and is_naive(momento):
+                momento = make_aware(momento)
+            cidade_informada = int(request.query_params.get('cidade') or 0)
+            excluir_id = int(request.query_params.get('excluir_id') or 0)
+        except ValueError:
+            return Response({'erro': 'Informe uma data, hora e cidade válidas.'}, status=400)
+        cidade, motivo = local_previsto(
+            viagem, momento, excluir_tipo=request.query_params.get('tipo', ''), excluir_id=excluir_id,
+        )
+        return Response({
+            'cidade_id': cidade.pk if cidade else None,
+            'cidade_nome': str(cidade) if cidade else '',
+            'motivo': motivo if cidade or momento else '',
+            'aviso': aviso_localizacao(cidade, motivo, cidade_informada) if momento else '',
+        })
+
+
+class ViagemCenariosView(APIView):
+    def get(self, request, viagem_id, letra=None):
+        viagem = _obter_viagem_autorizada(request.user, viagem_id)
+        if viagem is None:
+            return Response({'erro': 'Sem permissão.'}, status=403)
+        cenarios = self._listar(viagem)
+        if letra is None:
+            return Response(cenarios)
+        if letra not in cenarios:
+            return Response({'erro': 'Combinação ainda não salva.'}, status=404)
+        return Response(cenarios[letra])
+
+    @transaction.atomic
+    def put(self, request, viagem_id, letra=None):
+        viagem = _obter_viagem_autorizada(request.user, viagem_id, bloquear=True)
+        if viagem is None:
+            return Response({'erro': 'Sem permissão.'}, status=403)
+        if letra not in CenarioViagem.Letra.values:
+            return Response({'erro': 'Selecione a combinação A ou B.'}, status=400)
+        cenario, _ = viagem.cenarios.get_or_create(letra=letra)
+        cenario.deslocamentos.set(viagem.deslocamentos.filter(selecionado=True))
+        cenario.hospedagens.set(viagem.hospedagens.filter(selecionado=True, data_checkin__isnull=False))
+        cenario.passeios.set(viagem.passeios.filter(selecionado=True))
+        return Response(self._listar(viagem))
+
+    @staticmethod
+    def _listar(viagem):
+        resultados = {}
+        for cenario in viagem.cenarios.order_by('letra'):
+            deslocamentos = list(cenario.deslocamentos.filter(viagem=viagem).select_related(
+                'viagem', 'origem_cidade', 'destino_cidade', 'veiculo',
+            ))
+            hospedagens = list(cenario.hospedagens.filter(viagem=viagem).select_related('cidade'))
+            passeios = list(cenario.passeios.filter(viagem=viagem).select_related('viagem', 'cidade'))
+            for item in [*deslocamentos, *hospedagens, *passeios]:
+                item.selecionado = True
+            simulacao = calcular_simulacao_viagem(
+                viagem, deslocamentos, hospedagens, passeios, incluir_cronograma=False,
+            )
+            resultados[cenario.letra] = {
+                'resumo': simulacao['resumo'],
+                'deslocamentos': [_descricao_cenario(item) for item in deslocamentos],
+                'hospedagens': [_descricao_cenario(item) for item in hospedagens],
+                'passeios': [item.nome for item in passeios],
+                'avisos': simulacao['avisos_planejamento'] + [
+                    f"{estadia['cidade_nome']}: {aviso}" for estadia in simulacao['estadias_destinos']
+                    for aviso in estadia['alertas']
+                ],
+            }
+        return resultados
+
+
+def _descricao_cenario(item):
+    if isinstance(item, Hospedagem) and not item.data_checkin:
+        return f'{item.nome} · Sem data de entrada'
+    dados = conflito_item(item)
+    return f"{dados['titulo']} · {dados['inicio']} a {dados['fim']}"
+
+
+class ViagemDeslocamentoCreateView(APIView):
+    @transaction.atomic
+    def post(self, request, viagem_id):
+        viagem = _obter_viagem_autorizada(request.user, viagem_id, bloquear=True)
         if viagem is None:
             return Response({'erro': 'Sem permissão.'}, status=403)
 
@@ -419,7 +560,11 @@ class ViagemDeslocamentoCreateView(APIView):
         if not serializer.is_valid():
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
-        obj = serializer.save(viagem=viagem)
+        obj = _item_agendado(serializer, viagem)
+        conflito = _validar_agenda(obj, request.data)
+        if conflito is not None:
+            return conflito
+        obj.save()
         if obj.meio_transporte in [Deslocamento.MeioTransporte.CARRO_PROPRIO, Deslocamento.MeioTransporte.CARRO_ALUGADO]:
             if not obj.distancia_km or obj.distancia_km <= 0:
                 rota = obter_ou_calcular_rota(obj.origem_cidade, obj.destino_cidade)
@@ -432,8 +577,9 @@ class ViagemDeslocamentoCreateView(APIView):
 
 
 class ViagemDeslocamentoDetailView(APIView):
+    @transaction.atomic
     def patch(self, request, viagem_id, item_id):
-        viagem = _obter_viagem_autorizada(request.user, viagem_id)
+        viagem = _obter_viagem_autorizada(request.user, viagem_id, bloquear=True)
         if viagem is None:
             return Response({'erro': 'Sem permissão.'}, status=403)
         deslocamento = get_object_or_404(Deslocamento, id=item_id, viagem=viagem)
@@ -442,7 +588,11 @@ class ViagemDeslocamentoDetailView(APIView):
         if not serializer.is_valid():
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
-        obj = serializer.save()
+        obj = _item_agendado(serializer, viagem)
+        conflito = _validar_agenda(obj, request.data)
+        if conflito is not None:
+            return conflito
+        obj.save()
         if obj.meio_transporte in [Deslocamento.MeioTransporte.CARRO_PROPRIO, Deslocamento.MeioTransporte.CARRO_ALUGADO]:
             if not obj.distancia_km or obj.distancia_km <= 0:
                 rota = obter_ou_calcular_rota(obj.origem_cidade, obj.destino_cidade)
@@ -473,27 +623,37 @@ class ViagemDeslocamentoDetailView(APIView):
 
 
 class ViagemHospedagemCreateView(APIView):
+    @transaction.atomic
     def post(self, request, viagem_id):
-        viagem = _obter_viagem_autorizada(request.user, viagem_id)
+        viagem = _obter_viagem_autorizada(request.user, viagem_id, bloquear=True)
         if viagem is None:
             return Response({'erro': 'Sem permissão.'}, status=403)
         serializer = HospedagemSerializer(data=request.data)
         if not serializer.is_valid():
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
-        serializer.save(viagem=viagem)
+        obj = _item_agendado(serializer, viagem)
+        conflito = _validar_agenda(obj, request.data)
+        if conflito is not None:
+            return conflito
+        obj.save()
         return Response(_montar_payload_viagem_completa(viagem), status=status.HTTP_201_CREATED)
 
 
 class ViagemHospedagemDetailView(APIView):
+    @transaction.atomic
     def patch(self, request, viagem_id, item_id):
-        viagem = _obter_viagem_autorizada(request.user, viagem_id)
+        viagem = _obter_viagem_autorizada(request.user, viagem_id, bloquear=True)
         if viagem is None:
             return Response({'erro': 'Sem permissão.'}, status=403)
         hospedagem = get_object_or_404(Hospedagem, id=item_id, viagem=viagem)
         serializer = HospedagemSerializer(hospedagem, data=request.data, partial=True)
         if not serializer.is_valid():
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
-        serializer.save()
+        obj = _item_agendado(serializer, viagem)
+        conflito = _validar_agenda(obj, request.data)
+        if conflito is not None:
+            return conflito
+        obj.save()
         return Response(_montar_payload_viagem_completa(viagem))
 
     def delete(self, request, viagem_id, item_id):
@@ -580,8 +740,9 @@ class ViagemClimaView(APIView):
 
 
 class ViagemToggleItemView(APIView):
+    @transaction.atomic
     def post(self, request, viagem_id):
-        viagem = _obter_viagem_autorizada(request.user, viagem_id)
+        viagem = _obter_viagem_autorizada(request.user, viagem_id, bloquear=True)
         if viagem is None:
             return Response({'ok': False, 'erro': 'Sem permissão.'}, status=403)
 
@@ -589,7 +750,9 @@ class ViagemToggleItemView(APIView):
         item_id = request.data.get('id')
         if 'selecionado' not in request.data:
             return Response({'ok': False, 'erro': 'Campo selecionado é obrigatório.'}, status=400)
-        selecionado = bool(request.data.get('selecionado'))
+        selecionado = request.data['selecionado']
+        if type(selecionado) is not bool:
+            return Response({'ok': False, 'erro': 'Campo selecionado deve ser verdadeiro ou falso.'}, status=400)
 
         if tipo == 'deslocamento':
             obj = get_object_or_404(Deslocamento, id=item_id, viagem=viagem)
@@ -606,6 +769,10 @@ class ViagemToggleItemView(APIView):
             return Response({'ok': False, 'erro': 'Tipo inválido.'}, status=400)
 
         obj.selecionado = selecionado
+        if tipo in ('deslocamento', 'hospedagem'):
+            conflito = _validar_agenda(obj, request.data)
+            if conflito is not None:
+                return conflito
         obj.save(update_fields=['selecionado'])
         payload = _montar_payload_viagem_completa(viagem)
         payload['ok'] = True

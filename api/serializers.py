@@ -82,6 +82,7 @@ class DeslocamentoSerializer(serializers.ModelSerializer):
             'destino_cidade', 'destino_cidade_nome', 'destino_cidade_estado',
             'origem_aeroporto', 'origem_aeroporto_iata',
             'destino_aeroporto', 'destino_aeroporto_iata',
+            'origem_place_id', 'destino_place_id',
             'meio_transporte', 'meio_transporte_display', 'companhia_ou_descricao',
             'link_oferta', 'data_hora_saida', 'data_hora_chegada',
             'valor_passagem_unitaria', 'taxas_extras',
@@ -102,6 +103,16 @@ class DeslocamentoSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError({
                 'data_hora_chegada': 'A data/hora de chegada deve ser posterior à saída.'
             })
+        for lado in ('origem', 'destino'):
+            campo_cidade = f'{lado}_cidade'
+            campo_aeroporto = f'{lado}_aeroporto'
+            cidade = attrs.get(campo_cidade, getattr(self.instance, campo_cidade, None))
+            aeroporto = attrs.get(campo_aeroporto)
+            if aeroporto and cidade and aeroporto.cidade_id != cidade.pk:
+                raise serializers.ValidationError({campo_aeroporto: 'Selecione um aeroporto da cidade informada.'})
+            if self.instance and campo_cidade in attrs and cidade != getattr(self.instance, campo_cidade):
+                attrs.setdefault(campo_aeroporto, None)
+                attrs.setdefault(f'{lado}_place_id', '')
         return attrs
 
 
@@ -189,16 +200,23 @@ class ViagemListSerializer(serializers.ModelSerializer):
     total_hospedagens = serializers.IntegerField(read_only=True, default=0)
     total_passeios = serializers.IntegerField(read_only=True, default=0)
     total_links = serializers.IntegerField(read_only=True, default=0)
+    cidade_origem_nome = serializers.StringRelatedField(source='cidade_origem', read_only=True)
 
     class Meta:
         model = Viagem
         fields = [
             'id', 'titulo', 'descricao', 'criador', 'criador_username',
+            'cidade_origem', 'cidade_origem_nome',
             'qtd_viajantes', 'preco_combustivel_padrao', 'preco_alcool_padrao',
             'criado_em', 'atualizado_em',
             'total_deslocamentos', 'total_hospedagens', 'total_passeios', 'total_links',
         ]
         read_only_fields = ['id', 'criador', 'criado_em', 'atualizado_em']
+
+    def validate(self, attrs):
+        if (self.instance is None or 'cidade_origem' in attrs) and not attrs.get('cidade_origem'):
+            raise serializers.ValidationError({'cidade_origem': 'Informe a cidade de origem do planejamento.'})
+        return attrs
 
     def validate_qtd_viajantes(self, value):
         if value < 1:

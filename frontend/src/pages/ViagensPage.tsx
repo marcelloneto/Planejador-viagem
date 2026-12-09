@@ -12,7 +12,8 @@ import {
 } from 'lucide-react';
 import { apiRequest } from '../lib/api';
 import { normalizeDecimalInput } from '../lib/format';
-import type { ViagemResumoLista } from '../types';
+import { BuscaPlaces } from '../components/BuscaPlaces';
+import type { Cidade, ViagemResumoLista } from '../types';
 
 export function ViagensPage() {
   const navigate = useNavigate();
@@ -21,6 +22,8 @@ export function ViagensPage() {
   const [erro, setErro] = useState('');
 
   const [titulo, setTitulo] = useState('');
+  const [cidades, setCidades] = useState<Cidade[]>([]);
+  const [cidadeOrigem, setCidadeOrigem] = useState('');
   const [qtdViajantes, setQtdViajantes] = useState('2');
   const [precoGasolina, setPrecoGasolina] = useState('6.10');
   const [precoAlcool, setPrecoAlcool] = useState('4.10');
@@ -39,11 +42,14 @@ export function ViagensPage() {
 
   useEffect(() => {
     carregar();
+    apiRequest<Cidade[]>('/api/cidades/')
+      .then(setCidades)
+      .catch((err) => setErro(err instanceof Error ? err.message : 'Erro ao carregar cidades.'));
   }, []);
 
   const handleCriar = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!titulo.trim()) return;
+    if (!titulo.trim() || !cidadeOrigem) return;
     setErro('');
     setCriando(true);
     try {
@@ -51,6 +57,7 @@ export function ViagensPage() {
         method: 'POST',
         body: {
           titulo: titulo.trim(),
+          cidade_origem: Number(cidadeOrigem),
           qtd_viajantes: Math.max(1, parseInt(qtdViajantes, 10) || 1),
           preco_combustivel_padrao: normalizeDecimalInput(precoGasolina) || '6.10',
           preco_alcool_padrao: normalizeDecimalInput(precoAlcool) || '4.10',
@@ -105,6 +112,17 @@ export function ViagensPage() {
                 placeholder="Ex.: Férias Nordeste 2027"
                 className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
               />
+            </div>
+
+            <div>
+              <label htmlFor="origem-viagem" className="mb-1 block text-xs font-semibold text-slate-700">Cidade de origem</label>
+              <select id="origem-viagem" required value={cidadeOrigem} onChange={(e) => setCidadeOrigem(e.target.value)}
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm">
+                <option value="">Selecione a cidade</option>
+                {cidades.map((cidade) => <option key={cidade.id} value={cidade.id}>{cidade.nome} · {cidade.estado} · {cidade.pais}</option>)}
+              </select>
+              <BuscaPlaces label="cidade" exigirCidade onSelecionar={(lugar) => setCidadeOrigem(String(lugar.cidade_id))} />
+              <Link to="/lugares-app" className="mt-1 inline-block text-xs text-slate-600 underline">Cadastrar outra cidade</Link>
             </div>
 
             <div className="grid grid-cols-3 gap-2">
@@ -182,6 +200,7 @@ export function ViagensPage() {
                     Criado por <span className="font-medium text-slate-700">{v.criador_username}</span> ·
                     Gasolina R$ {v.preco_combustivel_padrao} · Álcool R$ {v.preco_alcool_padrao}
                   </p>
+                  {v.cidade_origem_nome && <p className="mt-1 text-xs text-slate-600">Origem · {v.cidade_origem_nome}</p>}
 
                   <div className="mt-4 grid grid-cols-4 gap-2 text-center">
                     <div className="rounded-xl bg-slate-50 p-2">

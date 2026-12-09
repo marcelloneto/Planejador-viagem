@@ -33,7 +33,7 @@ export function EstadiasGrid({ estadias, estadiasClima = [] }: Props) {
             </div>
 
             <div className="mt-1.5 text-xs text-slate-700">
-              Noites no destino: <strong>{est.noites_reais}</strong> · Diárias selecionadas:{' '}
+              Noites cobertas: <strong>{est.noites_cobertas}/{est.noites_reais}</strong> · Diárias selecionadas:{' '}
               <strong>{est.diarias_selecionadas}</strong>
             </div>
 

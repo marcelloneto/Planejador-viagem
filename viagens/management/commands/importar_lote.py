@@ -1,7 +1,9 @@
 import json
 from django.contrib.auth.models import User
 from django.core.management.base import BaseCommand, CommandError
+from django.db import transaction
 
+from lugares.models import Cidade
 from viagens.models import Viagem
 from viagens.services_importacao import importar_dados_viagem
 
@@ -14,7 +16,9 @@ class Command(BaseCommand):
         parser.add_argument('--usuario', type=str, required=True, help="Username do proprietário")
         parser.add_argument('--viagem', type=str, required=True, help="Título da viagem (cria se não existir)")
         parser.add_argument('--viajantes', type=int, default=2, help="Quantidade de viajantes (padrão: 2)")
+        parser.add_argument('--cidade-origem', type=int, help="ID da cidade de origem ao criar uma viagem")
 
+    @transaction.atomic
     def handle(self, *args, **options):
         caminho = options['arquivo_json']
         username = options['usuario']
@@ -32,13 +36,17 @@ class Command(BaseCommand):
         except Exception as e:
             raise CommandError(f"Erro ao ler JSON: {e}")
 
+        cidade_id = options['cidade_origem']
+        if cidade_id is not None and not Cidade.objects.filter(pk=cidade_id).exists():
+            raise CommandError("A cidade de origem informada não existe no catálogo.")
         viagem, v_created = Viagem.objects.get_or_create(
             titulo=titulo_viagem,
             criador=user,
-            defaults={'qtd_viajantes': max(1, qtd_viajantes)},
+            defaults={'qtd_viajantes': max(1, qtd_viajantes), 'cidade_origem_id': cidade_id},
         )
         if v_created:
-            self.stdout.write(self.style.SUCCESS(f"Viagem criada: '{viagem.titulo}'"))
+            if cidade_id is None:
+                raise CommandError("Informe --cidade-origem com o ID da cidade ao criar uma viagem.")
         else:
             self.stdout.write(f"Adicionando registros à viagem existente: '{viagem.titulo}'")
 
@@ -47,6 +55,8 @@ class Command(BaseCommand):
         except Exception as e:
             raise CommandError(f"Erro na importação: {e}")
 
+        if v_created:
+            self.stdout.write(self.style.SUCCESS(f"Viagem criada: '{viagem.titulo}'"))
         self.stdout.write(
             self.style.SUCCESS(
                 f"Importação concluída: {contadores['deslocamento']} deslocamento(s), "

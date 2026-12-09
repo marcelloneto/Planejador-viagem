@@ -54,6 +54,27 @@ function ocultarAlertaSimulador() {
     }
 }
 
+async function enviarAlteracaoAgenda(url, campos) {
+    let ids = [];
+    while (true) {
+        const resposta = await fetch(url, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "X-CSRFToken": CSRF_TOKEN },
+            body: JSON.stringify({ ...campos, substituir_conflitos: ids }),
+        });
+        const dados = await resposta.json();
+        if (resposta.status !== 409 || !dados.conflitos?.length) {
+            if (resposta.ok && ids.length) window.location.reload();
+            return dados;
+        }
+        const lista = dados.conflitos.map((item) => `• ${item.titulo} · ${item.inicio} a ${item.fim}`).join("\n");
+        if (!window.confirm(`Já há itens ativos no mesmo período.\n\n${lista}\n\nDesativar esses itens e manter este ativo?`)) {
+            return { ok: false, erro: "Edite o item para ajustar as datas ou horários." };
+        }
+        ids = dados.conflitos.map((item) => item.id);
+    }
+}
+
 document.addEventListener("DOMContentLoaded", () => {
     const btnFecharAlerta = document.getElementById("btn-fechar-alerta-dinamico");
     if (btnFecharAlerta) {
@@ -91,23 +112,10 @@ document.addEventListener("DOMContentLoaded", () => {
             el.disabled = true;
 
             try {
-                const resp = await fetch(`/simulador/api/viagem/${VIAGEM_ID}/toggle/`, {
-                    method: "POST",
-                    headers: {
-                        "Content-Type": "application/json",
-                        "X-CSRFToken": CSRF_TOKEN,
-                    },
-                    body: JSON.stringify({ tipo, id, selecionado }),
-                });
-
-                let data = {};
-                try {
-                    data = await resp.json();
-                } catch {
-                    data = {};
-                }
-
-                if (!resp.ok || !data.ok) {
+                const data = await enviarAlteracaoAgenda(
+                    `/simulador/api/viagem/${VIAGEM_ID}/toggle/`, { tipo, id, selecionado },
+                );
+                if (!data.ok) {
                     el.checked = estadoAnterior;
                     aplicarVisual(estadoAnterior);
                     mostrarAlertaSimulador(data.erro || "Não foi possível atualizar o item.");
@@ -139,23 +147,10 @@ document.addEventListener("DOMContentLoaded", () => {
             el.disabled = true;
 
             try {
-                const resp = await fetch(`/simulador/api/viagem/${VIAGEM_ID}/hotel/${hotelId}/diarias/`, {
-                    method: "POST",
-                    headers: {
-                        "Content-Type": "application/json",
-                        "X-CSRFToken": CSRF_TOKEN,
-                    },
-                    body: JSON.stringify({ quantidade_diarias }),
-                });
-
-                let data = {};
-                try {
-                    data = await resp.json();
-                } catch {
-                    data = {};
-                }
-
-                if (!resp.ok || !data.ok) {
+                const data = await enviarAlteracaoAgenda(
+                    `/simulador/api/viagem/${VIAGEM_ID}/hotel/${hotelId}/diarias/`, { quantidade_diarias },
+                );
+                if (!data.ok) {
                     el.value = valorAnterior;
                     mostrarAlertaSimulador(data.erro || "Não foi possível atualizar as diárias.");
                     return;
@@ -208,6 +203,15 @@ function formatarBRL(valor) {
 }
 
 function renderizarSimulacao(sim) {
+    const avisos = document.getElementById("avisos-planejamento");
+    if (avisos) {
+        avisos.replaceChildren(...(sim.avisos_planejamento || []).map((mensagem) => {
+            const item = document.createElement("li");
+            item.textContent = mensagem;
+            return item;
+        }));
+        avisos.classList.toggle("d-none", avisos.childElementCount === 0);
+    }
     const r = sim.resumo;
     document.getElementById("resumo-total").textContent = formatarBRL(r.custo_total_geral);
     document.getElementById("resumo-pessoa").textContent = formatarBRL(r.custo_por_pessoa);
@@ -276,7 +280,7 @@ function renderizarSimulacao(sim) {
                             <span class="badge bg-primary">${escapeHtml(est.horas_uteis)}h (${escapeHtml(est.dias_equivalentes)}d)</span>
                         </div>
                         <div class="small text-muted">${escapeHtml(est.chegada)} até ${escapeHtml(est.saida)}</div>
-                        <div class="small mt-1">Noites no destino: <strong>${escapeHtml(est.noites_reais)}</strong> | Diárias selecionadas: <strong>${escapeHtml(est.diarias_selecionadas)}</strong></div>
+                        <div class="small mt-1">Noites cobertas: <strong>${escapeHtml(est.noites_cobertas)}/${escapeHtml(est.noites_reais)}</strong> | Diárias selecionadas: <strong>${escapeHtml(est.diarias_selecionadas)}</strong></div>
                         ${alertasHtml}
                     </div>
                 </div>

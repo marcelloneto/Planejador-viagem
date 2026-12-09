@@ -3,17 +3,19 @@ import { SlidersHorizontal } from 'lucide-react';
 import { Modal } from '../Modal';
 import { apiRequest } from '../../lib/api';
 import { normalizeDecimalInput } from '../../lib/format';
-import type { ViagemCompletaResponse, ViagemResumoLista } from '../../types';
+import type { Cidade, ViagemCompletaResponse, ViagemResumoLista } from '../../types';
 
 interface Props {
   open: boolean;
   onClose: () => void;
   viagem: ViagemResumoLista;
+  cidades: Cidade[];
   onSaved: (resp: ViagemCompletaResponse) => void;
 }
 
-export function ConfigViagemModal({ open, onClose, viagem, onSaved }: Props) {
+export function ConfigViagemModal({ open, onClose, viagem, cidades, onSaved }: Props) {
   const [titulo, setTitulo] = useState(viagem.titulo);
+  const [cidadeOrigem, setCidadeOrigem] = useState('');
   const [qtdViajantes, setQtdViajantes] = useState(String(viagem.qtd_viajantes));
   const [gasolina, setGasolina] = useState(viagem.preco_combustivel_padrao);
   const [alcool, setAlcool] = useState(viagem.preco_alcool_padrao);
@@ -24,6 +26,7 @@ export function ConfigViagemModal({ open, onClose, viagem, onSaved }: Props) {
     if (!open) return;
     setErro('');
     setTitulo(viagem.titulo);
+    setCidadeOrigem(viagem.cidade_origem?.toString() ?? '');
     setQtdViajantes(String(viagem.qtd_viajantes));
     setGasolina(viagem.preco_combustivel_padrao);
     setAlcool(viagem.preco_alcool_padrao);
@@ -38,6 +41,7 @@ export function ConfigViagemModal({ open, onClose, viagem, onSaved }: Props) {
         method: 'PATCH',
         body: {
           titulo: titulo.trim(),
+          ...(cidadeOrigem ? { cidade_origem: Number(cidadeOrigem) } : {}),
           qtd_viajantes: Math.max(1, parseInt(qtdViajantes, 10) || 1),
           preco_combustivel_padrao: normalizeDecimalInput(gasolina),
           preco_alcool_padrao: normalizeDecimalInput(alcool),
@@ -92,6 +96,15 @@ export function ConfigViagemModal({ open, onClose, viagem, onSaved }: Props) {
             onChange={(e) => setQtdViajantes(e.target.value)}
             className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
           />
+        </div>
+
+        <div>
+          <label htmlFor="config-origem" className="mb-1 block text-xs font-semibold text-slate-700">Cidade de origem</label>
+          <select id="config-origem" value={cidadeOrigem} onChange={(e) => setCidadeOrigem(e.target.value)}
+            className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm">
+            <option value="" disabled>Selecione a cidade</option>
+            {cidades.map((cidade) => <option key={cidade.id} value={cidade.id}>{cidade.nome} · {cidade.estado}</option>)}
+          </select>
         </div>
 
         <div className="grid grid-cols-2 gap-2">

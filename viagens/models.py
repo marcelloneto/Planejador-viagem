@@ -132,6 +132,10 @@ class Viagem(models.Model):
         User, related_name='viagens_participando', blank=True,
         help_text="Usuários com quem esta viagem é compartilhada"
     )
+    cidade_origem = models.ForeignKey(
+        Cidade, on_delete=models.PROTECT, null=True, blank=True,
+        related_name='viagens_com_origem', verbose_name='Cidade de origem',
+    )
     qtd_viajantes = models.PositiveIntegerField(
         default=1, help_text="Multiplica passagens/ingressos e divide o custo por pessoa"
     )
@@ -190,6 +194,8 @@ class Deslocamento(models.Model):
     destino_aeroporto = models.ForeignKey(
         Aeroporto, on_delete=models.SET_NULL, null=True, blank=True, related_name='voos_chegada'
     )
+    origem_place_id = models.CharField(max_length=512, blank=True)
+    destino_place_id = models.CharField(max_length=512, blank=True)
     meio_transporte = models.CharField(
         max_length=20, choices=MeioTransporte.choices, default=MeioTransporte.AVIAO
     )
@@ -652,3 +658,20 @@ class LinkSalvo(models.Model):
 
     def __str__(self):
         return f"[{self.get_categoria_display()}] {self.titulo}"
+
+
+class CenarioViagem(models.Model):
+    class Letra(models.TextChoices):
+        A = 'A', 'Combinação A'
+        B = 'B', 'Combinação B'
+
+    viagem = models.ForeignKey(Viagem, on_delete=models.CASCADE, related_name='cenarios')
+    letra = models.CharField(max_length=1, choices=Letra.choices)
+    deslocamentos = models.ManyToManyField(Deslocamento, blank=True)
+    hospedagens = models.ManyToManyField(Hospedagem, blank=True)
+    passeios = models.ManyToManyField(Passeio, blank=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=['viagem', 'letra'], name='cenario_viagem_letra_unica'),
+        ]

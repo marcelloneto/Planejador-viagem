@@ -1,12 +1,25 @@
 import json
 from django.contrib.auth.decorators import login_required
+from django.db import transaction
 from django.http import HttpResponseForbidden, JsonResponse
 from django.shortcuts import get_object_or_404, render
 from django.views.decorators.http import require_POST
 
 from viagens.forms import DeslocamentoForm, HospedagemForm, LinkSalvoForm, PasseioForm
 from viagens.models import Deslocamento, Hospedagem, Passeio, Viagem
+from .planejamento import ConflitoAgenda, salvar_item_agendado
 from .services import calcular_simulacao_viagem
+
+
+def _salvar_agenda(item, dados, campos):
+    ids = dados.get('substituir_conflitos', [])
+    if not isinstance(ids, list) or any(type(pk) is not int or pk < 1 for pk in ids):
+        return JsonResponse({'ok': False, 'erro': 'Informe os IDs dos itens que deseja substituir.'}, status=400)
+    try:
+        salvar_item_agendado(item, ids, update_fields=campos)
+    except ConflitoAgenda as exc:
+        return JsonResponse({'ok': False, 'erro': str(exc), 'conflitos': exc.conflitos}, status=409)
+    return None
 
 
 @login_required
@@ -41,7 +54,9 @@ def painel_simulador(request, viagem_id):
         'passeios': passeios,
         'links_salvos': links_salvos,
         'simulacao': simulacao,
-        'form_deslocamento': DeslocamentoForm(user=request.user, auto_id='id_deslocamento_%s'),
+        'form_deslocamento': DeslocamentoForm(
+            user=request.user, initial={'origem_cidade': viagem.cidade_origem_id}, auto_id='id_deslocamento_%s',
+        ),
         'form_hospedagem': HospedagemForm(auto_id='id_hospedagem_%s'),
         'form_passeio': PasseioForm(auto_id='id_passeio_%s'),
         'form_link': LinkSalvoForm(auto_id='id_link_%s'),
@@ -51,8 +66,9 @@ def painel_simulador(request, viagem_id):
 
 @login_required
 @require_POST
+@transaction.atomic
 def api_toggle_item(request, viagem_id):
-    viagem = get_object_or_404(Viagem, id=viagem_id)
+    viagem = get_object_or_404(Viagem.objects.select_for_update(), id=viagem_id)
     if not viagem.usuario_tem_acesso(request.user):
         return JsonResponse({'ok': False, 'erro': 'Sem permissão.'}, status=403)
 
@@ -84,7 +100,12 @@ def api_toggle_item(request, viagem_id):
         return JsonResponse({'ok': False, 'erro': 'Tipo inválido.'}, status=400)
 
     obj.selecionado = selecionado
-    obj.save(update_fields=['selecionado'])
+    if tipo in ('deslocamento', 'hospedagem'):
+        conflito = _salvar_agenda(obj, data, ['selecionado'])
+        if conflito is not None:
+            return conflito
+    else:
+        obj.save(update_fields=['selecionado'])
 
     simulacao = calcular_simulacao_viagem(viagem)
     return JsonResponse({'ok': True, 'simulacao': simulacao})
@@ -92,20 +113,25 @@ def api_toggle_item(request, viagem_id):
 
 @login_required
 @require_POST
+@transaction.atomic
 def api_atualizar_diarias_hotel(request, viagem_id, hotel_id):
-    viagem = get_object_or_404(Viagem, id=viagem_id)
+    viagem = get_object_or_404(Viagem.objects.select_for_update(), id=viagem_id)
     if not viagem.usuario_tem_acesso(request.user):
         return JsonResponse({'ok': False, 'erro': 'Sem permissão.'}, status=403)
 
     hotel = get_object_or_404(Hospedagem, id=hotel_id, viagem=viagem)
     try:
         data = json.loads(request.body)
+        if not isinstance(data, dict):
+            raise ValueError
         qtd_diarias = max(1, int(data.get('quantidade_diarias', 1)))
     except (json.JSONDecodeError, ValueError, TypeError, AttributeError):
         return JsonResponse({'ok': False, 'erro': 'Quantidade de diárias inválida.'}, status=400)
 
     hotel.quantidade_diarias = qtd_diarias
-    hotel.save(update_fields=['quantidade_diarias'])
+    conflito = _salvar_agenda(hotel, data, ['quantidade_diarias'])
+    if conflito is not None:
+        return conflito
 
     simulacao = calcular_simulacao_viagem(viagem)
     return JsonResponse({

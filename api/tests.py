@@ -1,5 +1,6 @@
 from datetime import date, datetime
 from decimal import Decimal
+from unittest.mock import patch
 
 from django.contrib.auth.models import User
 from django.test import TestCase
@@ -123,6 +124,7 @@ class ApiRestTests(TestCase):
             reverse("api:viagens_list"),
             data={
                 "titulo": "Recife React",
+                "cidade_origem": self.c_londrina.id,
                 "qtd_viajantes": 2,
                 "preco_combustivel_padrao": "6.10",
                 "preco_alcool_padrao": "4.10",
@@ -232,6 +234,105 @@ class ApiRestTests(TestCase):
         )
         self.assertEqual(r_imp.status_code, 200)
         self.assertEqual(r_imp.json()["contadores"]["hospedagem"], 1)
+
+    def test_agenda_substitui_apenas_conflitos_confirmados_e_compara_cenarios(self):
+        self.client.force_login(self.user)
+        viagem = Viagem.objects.create(titulo='Alternativas', criador=self.user, cidade_origem=self.c_londrina)
+        trechos = reverse('api:deslocamentos_create', args=[viagem.id])
+        dados = {
+            'origem_cidade': self.c_londrina.id,
+            'destino_cidade': self.c_recife.id,
+            'data_hora_saida': '2027-04-14T08:00',
+            'data_hora_chegada': '2027-04-14T12:00',
+            'meio_transporte': 'AVIAO',
+            'valor_passagem_unitaria': '450.00',
+        }
+        primeiro = self.client.post(trechos, dados, content_type='application/json').json()['deslocamentos'][0]
+        url_a = reverse('api:viagens_cenario_salvar', args=[viagem.id, 'A'])
+        self.assertEqual(self.client.put(url_a).status_code, 200)
+        alternativa = {**dados, 'meio_transporte': 'ONIBUS', 'valor_passagem_unitaria': '120.00'}
+        resp = self.client.post(trechos, alternativa, content_type='application/json')
+        self.assertEqual(resp.status_code, 409)
+        self.assertEqual([item['id'] for item in resp.json()['conflitos']], [primeiro['id']])
+        self.assertEqual(viagem.deslocamentos.count(), 1)
+
+        resp = self.client.post(trechos, {**alternativa, 'substituir_conflitos': [primeiro['id']]},
+                                content_type='application/json')
+        self.assertEqual(resp.status_code, 201)
+        self.assertEqual(viagem.deslocamentos.filter(selecionado=True).get().meio_transporte, 'ONIBUS')
+        local = self.client.get(reverse('api:viagens_local_previsto', args=[viagem.id]), {
+            'tipo': 'deslocamento', 'momento': '2027-04-14T12:00', 'cidade': self.c_londrina.id,
+        }).json()
+        self.assertEqual(local['cidade_id'], self.c_recife.id)
+        self.assertIn('Confira', local['aviso'])
+
+        # Conexão imediata com outra cidade informada deve ser salva com um aviso.
+        conexao = self.client.post(trechos, {
+            **dados, 'data_hora_saida': '2027-04-14T12:00', 'data_hora_chegada': '2027-04-14T13:00',
+            'valor_passagem_unitaria': '30.00',
+        }, content_type='application/json')
+        self.assertEqual(conexao.status_code, 201)
+        self.assertTrue(conexao.json()['simulacao']['avisos_planejamento'])
+        resultado = self.client.put(reverse('api:viagens_cenario_salvar', args=[viagem.id, 'B'])).json()
+        self.assertEqual(resultado['A']['resumo']['custo_total_geral'], 450.0)
+        self.assertEqual(resultado['B']['resumo']['custo_total_geral'], 150.0)
+        self.assertEqual(viagem.deslocamentos.filter(selecionado=True).count(), 2)
+
+    def test_hospedagens_sobrepostas_no_toggle_e_diarias_consecutivas(self):
+        self.client.force_login(self.user)
+        viagem = Viagem.objects.create(titulo='Estadias', criador=self.user, cidade_origem=self.c_recife)
+        url = reverse('api:hospedagens_create', args=[viagem.id])
+        hotel = {
+            'cidade': self.c_recife.id, 'nome': 'Primeira opção', 'valor_diaria': '200.00',
+            'data_checkin': '2027-04-14', 'quantidade_diarias': 2, 'selecionado': True,
+        }
+        resp = self.client.post(url, hotel, content_type='application/json')
+        self.assertEqual(resp.status_code, 201)
+        primeiro = resp.json()['hospedagens'][0]['id']
+        resp = self.client.post(url, {
+            **hotel, 'nome': 'Outra opção', 'data_checkin': '2027-04-15', 'quantidade_diarias': 1, 'selecionado': False,
+        }, content_type='application/json')
+        self.assertEqual(resp.status_code, 201)
+        outro = viagem.hospedagens.get(nome='Outra opção')
+        toggle = reverse('api:viagens_toggle', args=[viagem.id])
+        dados = {'tipo': 'hospedagem', 'id': outro.id, 'selecionado': True}
+        self.assertEqual(self.client.post(toggle, dados, content_type='application/json').status_code, 409)
+        self.assertEqual(self.client.post(toggle, {
+            **dados, 'substituir_conflitos': [primeiro],
+        }, content_type='application/json').status_code, 200)
+        self.assertEqual(viagem.hospedagens.filter(selecionado=True).get(), outro)
+        self.assertEqual(self.client.post(url, {
+            **hotel, 'nome': 'Estadia seguinte', 'data_checkin': '2027-04-16',
+        }, content_type='application/json').status_code, 201)
+        self.assertEqual(self.client.post(url, {
+            **hotel, 'nome': 'Chegada antes do checkout', 'data_checkin': '2027-04-18', 'horario_checkin': '10:00',
+        }, content_type='application/json').status_code, 409)
+
+    def test_places_busca_terminal_e_identifica_cidade_do_catalogo(self):
+        from io import BytesIO
+        import json
+        import os
+
+        self.client.force_login(self.user)
+        dados = {
+            'places': [{
+                'id': 'place-teste',
+                'displayName': {'text': 'Rodoviária'},
+                'formattedAddress': 'Recife, PE',
+                'addressComponents': [
+                    {'types': ['administrative_area_level_2'], 'longText': 'Recife'},
+                    {'types': ['administrative_area_level_1'], 'shortText': 'PE'},
+                    {'types': ['country'], 'longText': 'Brasil'},
+                ],
+            }],
+        }
+        with patch.dict(os.environ, {'GOOGLE_PLACES_API_KEY': 'chave-de-teste'}), patch(
+            'lugares.services_places.urllib.request.urlopen', return_value=BytesIO(json.dumps(dados).encode()),
+        ) as chamada:
+            resp = self.client.get(reverse('api:lugares_buscar'), {'q': 'Rodoviária Recife', 'tipo': 'bus_station'})
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json()['resultados'][0]['cidade_id'], self.c_recife.id)
+        self.assertEqual(json.loads(chamada.call_args.args[0].data)['includedType'], 'bus_station')
 
     def test_endpoint_clima_viagem_respeita_permissao(self):
         from unittest.mock import patch

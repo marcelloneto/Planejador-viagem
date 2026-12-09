@@ -67,6 +67,8 @@ export type CategoriaLink =
   | 'ROTEIRO_DICA';
 
 export interface ViagemResumoLista {
+  cidade_origem: number | null;
+  cidade_origem_nome: string | null;
   id: number;
   titulo: string;
   descricao: string;
@@ -84,6 +86,8 @@ export interface ViagemResumoLista {
 }
 
 export interface Deslocamento {
+  origem_place_id: string;
+  destino_place_id: string;
   id: number;
   viagem: number;
   origem_cidade: number;
@@ -190,6 +194,7 @@ export interface LinkSalvo {
 }
 
 export interface EstadiaDestino {
+  noites_cobertas: number;
   cidade_id: number;
   cidade_nome: string;
   chegada: string;
@@ -215,6 +220,7 @@ export interface CronogramaDia {
 }
 
 export interface Simulacao {
+  avisos_planejamento: string[];
   resumo: {
     custo_deslocamentos: number;
     custo_hospedagens: number;

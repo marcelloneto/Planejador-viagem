@@ -4,6 +4,7 @@ const DOMINIOS_MAPA_PERMITIDOS = [
   'openstreetmap.org',
   'bing.com',
 ];
+const FUSO_ROTEIRO = 'America/Sao_Paulo';
 
 export function formatBRL(valor: number | string | null | undefined): string {
   const num = typeof valor === 'string' ? parseFloat(valor) : Number(valor ?? 0);
@@ -16,6 +17,7 @@ export function formatDateTimeBR(iso: string | null | undefined): string {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
   return d.toLocaleString('pt-BR', {
+    timeZone: FUSO_ROTEIRO,
     day: '2-digit',
     month: '2-digit',
     hour: '2-digit',
@@ -36,8 +38,12 @@ export function toDateTimeLocal(iso: string | null | undefined): string {
   if (!iso) return '';
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '';
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  const formato = new Intl.DateTimeFormat('en-CA', {
+    timeZone: FUSO_ROTEIRO, year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  });
+  const partes = Object.fromEntries(formato.formatToParts(d).map(({ type, value }) => [type, value]));
+  return `${partes.year}-${partes.month}-${partes.day}T${partes.hour}:${partes.minute}`;
 }
 
 export function normalizeDecimalInput(val: string): string {
@@ -47,6 +53,11 @@ export function normalizeDecimalInput(val: string): string {
     return trimmed.replace(',', '.');
   }
   return trimmed;
+}
+
+export function urlGooglePlace(placeId: string, cidade: string): string {
+  const parametros = new URLSearchParams({ api: '1', query: cidade, query_place_id: placeId });
+  return `https://www.google.com/maps/search/?${parametros}`;
 }
 
 export function extractSafeMapUrl(valor: string | null | undefined): string | null {

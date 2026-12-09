@@ -142,6 +142,28 @@ class SimuladorTests(TestCase):
         self.assertEqual(slot_09["status"], "PASSEIO")
         self.assertEqual(slot_09["titulo"], "Jangada")
 
+    def test_diarias_duplicadas_nao_cobrem_noites_distintas(self):
+        for origem, destino, dia in (
+            (self.c_londrina, self.c_recife, 10),
+            (self.c_recife, self.c_londrina, 12),
+        ):
+            Deslocamento.objects.create(
+                viagem=self.viagem, origem_cidade=origem, destino_cidade=destino,
+                data_hora_saida=make_aware(datetime(2027, 4, dia, 15)),
+                data_hora_chegada=make_aware(datetime(2027, 4, dia, 17)),
+            )
+        for nome in ('Hotel A', 'Hotel B'):
+            Hospedagem.objects.create(
+                viagem=self.viagem, cidade=self.c_recife, nome=nome,
+                data_checkin=date(2027, 4, 10), valor_diaria=300, selecionado=True,
+            )
+        simulacao = calcular_simulacao_viagem(self.viagem)
+        estadia = simulacao['estadias_destinos'][0]
+        self.assertEqual(estadia['diarias_selecionadas'], 2)
+        self.assertEqual(estadia['noites_cobertas'], 1)
+        self.assertIn('Faltam hospedagens para 1 noite(s) da estadia.', estadia['alertas'])
+        self.assertTrue(any('sobrepostos' in aviso for aviso in simulacao['avisos_planejamento']))
+
     def test_api_toggle_item_deslocamento_hospedagem_e_passeio(self):
         d = Deslocamento.objects.create(
             viagem=self.viagem,

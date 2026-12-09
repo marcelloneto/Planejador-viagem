@@ -20,11 +20,15 @@ urlpatterns = [
     path('aeroportos/', views.AeroportoListCreateView.as_view(), name='aeroportos_list'),
     path('aeroportos/<int:aeroporto_id>/', views.AeroportoDetailView.as_view(), name='aeroportos_detail'),
     path('rotas/calcular/', views.RotaCalcularView.as_view(), name='rotas_calcular'),
+    path('lugares/buscar/', views.BuscaPlacesView.as_view(), name='lugares_buscar'),
 
     # Viagens & Simulador
     path('viagens/', views.ViagemListCreateView.as_view(), name='viagens_list'),
     path('viagens/<int:viagem_id>/', views.ViagemDetailView.as_view(), name='viagens_detail'),
     path('viagens/<int:viagem_id>/clima/', views.ViagemClimaView.as_view(), name='viagens_clima'),
+    path('viagens/<int:viagem_id>/local-previsto/', views.ViagemLocalPrevistoView.as_view(), name='viagens_local_previsto'),
+    path('viagens/<int:viagem_id>/cenarios/', views.ViagemCenariosView.as_view(), name='viagens_cenarios'),
+    path('viagens/<int:viagem_id>/cenarios/<str:letra>/', views.ViagemCenariosView.as_view(), name='viagens_cenario_salvar'),
     path('viagens/<int:viagem_id>/toggle/', views.ViagemToggleItemView.as_view(), name='viagens_toggle'),
     path('viagens/<int:viagem_id>/importar-json/', views.ViagemImportarJsonView.as_view(), name='viagens_importar_json'),
     path('viagens/<int:viagem_id>/ia/hospedagem/', views.ViagemExtrairHospedagemIAView.as_view(), name='viagens_ia_hospedagem'),

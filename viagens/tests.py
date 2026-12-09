@@ -178,6 +178,7 @@ class ViagensModelsEViewsTests(TestCase):
             reverse("viagens:lista"),
             {
                 "titulo": "Férias Sul",
+                "cidade_origem": self.c_londrina.id,
                 "qtd_viajantes": "3",
                 "preco_combustivel_padrao": "6,25",
                 "preco_alcool_padrao": "4,15",
@@ -239,6 +240,25 @@ class ViagensModelsEViewsTests(TestCase):
         msgs = list(resp.context["messages"])
         self.assertTrue(any("atualizada" in str(m) for m in msgs))
         self.assertFalse(any("Erro ao atualizar" in str(m) for m in msgs))
+
+    def test_agenda_classica_pede_confirmacao_antes_de_substituir_hotel(self):
+        h = Hospedagem.objects.create(
+            viagem=self.viagem, cidade=self.c_porto, nome='Hotel ativo', valor_diaria=300,
+            data_checkin=date(2027, 4, 14), quantidade_diarias=2, selecionado=True,
+        )
+        dados = {
+            'cidade': self.c_porto.id, 'nome': 'Novo hotel', 'data_checkin': '2027-04-14',
+            'valor_diaria': '350.00', 'quantidade_diarias': '2', 'taxa_limpeza_ou_servico': '0.00',
+            'horario_checkin': '14:00', 'horario_checkout': '12:00', 'avaliacao_publica': '9.0',
+            'regime_alimentacao': Hospedagem.RegimeAlimentacao.CAFE_MANHA, 'selecionado': 'on',
+        }
+        url = reverse('viagens:add_hospedagem', args=[self.viagem.id])
+        resp = self.client.post(url, dados)
+        self.assertContains(resp, h.nome, status_code=409)
+        self.assertEqual(self.viagem.hospedagens.count(), 1)
+        resp = self.client.post(url, {**dados, 'substituir_conflitos': str(h.id)})
+        self.assertRedirects(resp, reverse('simulador:painel', args=[self.viagem.id]))
+        self.assertEqual(self.viagem.hospedagens.get(selecionado=True).nome, 'Novo hotel')
 
     def test_importar_json_ambos_formatos_com_passeio_e_link(self):
         # Formato 1: Agrupado (como lote_01.json)

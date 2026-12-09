@@ -1,0 +1,26 @@
+{% extends 'base/base.html' %}
+{% block title %}Resolver sobreposição{% endblock %} %}
+{% block content %}
+<div class="card shadow-sm">
+    <div class="card-body">
+        <h1 class="h4">Resolver sobreposição</h1>
+        <div class="alert alert-warning" role="alert">
+            Há itens ativos no mesmo período. Ajuste as datas ou confirme a desativação dos itens abaixo.
+            <ul class="mb-0">
+                {% for conflito in conflitos %}
+                <li>{{ conflito.titulo }} · {{ conflito.inicio }} a {{ conflito.fim }}</li>
+                {% endfor %}
+            </ul>
+        </div>
+        <form method="post">
+            {% csrf_token %}
+            {{ form.as_p }}
+            <button type="submit" class="btn btn-primary">Salvar com os horários ajustados</button>
+            <button type="submit" name="substituir_conflitos" value="{{ ids }}" class="btn btn-warning">
+                Desativar conflitantes e manter este ativo
+            </button>
+            <a href="{% url 'simulador:painel' viagem.id %}" class="btn btn-link">Cancelar</a>
+        </form>
+    </div>
+</div>
+{% endblock %}

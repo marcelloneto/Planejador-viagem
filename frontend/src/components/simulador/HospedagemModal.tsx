@@ -1,6 +1,8 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Building2, ChevronDown, ChevronUp, ExternalLink, MapPin, Sparkles, Trash2 } from 'lucide-react';
 import { Modal } from '../Modal';
+import { ConflitosAgenda, conflitosDaResposta, type ConflitoAgenda } from './ConflitosAgenda';
+import { useLocalPrevisto } from './useLocalPrevisto';
 import { apiRequest } from '../../lib/api';
 import { extractSafeMapUrl, normalizeDecimalInput } from '../../lib/format';
 import type { Cidade, Hospedagem, RegimeAlimentacao, ViagemCompletaResponse } from '../../types';
@@ -46,6 +48,12 @@ export function HospedagemModal({
   const [lendoIa, setLendoIa] = useState(false);
   const [erro, setErro] = useState('');
   const [salvando, setSalvando] = useState(false);
+  const [conflitos, setConflitos] = useState<ConflitoAgenda[]>([]);
+  const inputCheckin = useRef<HTMLInputElement>(null);
+  const formulario = useRef<HTMLFormElement>(null);
+  const local = useLocalPrevisto(
+    open, viagemId, 'hospedagem', dataCheckin ? `${dataCheckin}T${horaCheckin || '14:00'}` : '', cidadeId, editando?.id,
+  );
 
   const [mostrarMapaPreview, setMostrarMapaPreview] = useState(true);
   const [previewMapaUrl, setPreviewMapaUrl] = useState<string | null>(null);
@@ -54,6 +62,7 @@ export function HospedagemModal({
   useEffect(() => {
     if (!open) return;
     setErro('');
+    setConflitos([]);
     setStatusIa('');
     setResultadoIa(null);
     setArquivoIa(null);
@@ -236,9 +245,10 @@ export function HospedagemModal({
     }
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const salvar = async (substituir: number[] = []) => {
+    if (salvando || !formulario.current?.reportValidity()) return;
     setErro('');
+    setConflitos([]);
     setSalvando(true);
 
     const payload = {
@@ -259,6 +269,7 @@ export function HospedagemModal({
       link_mapa_embed: linkMapa.trim(),
       observacoes: observacoes.trim(),
       selecionado: Boolean(dataCheckin) && selecionado,
+      substituir_conflitos: substituir,
     };
 
     try {
@@ -272,7 +283,9 @@ export function HospedagemModal({
       onSaved(resp);
       onClose();
     } catch (err) {
-      setErro(err instanceof Error ? err.message : 'Erro ao salvar hospedagem.');
+      const itens = conflitosDaResposta(err);
+      if (itens.length) setConflitos(itens);
+      else setErro(err instanceof Error ? err.message : 'Erro ao salvar hospedagem.');
     } finally {
       setSalvando(false);
     }
@@ -308,7 +321,14 @@ export function HospedagemModal({
       }
       maxWidthClass="max-w-3xl"
     >
-      <form onSubmit={handleSubmit} className="space-y-4">
+      <form ref={formulario} onSubmit={(e) => { e.preventDefault(); salvar(); }} className="space-y-4">
+        {local?.aviso && (
+          <div role="status" className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">
+            {local.aviso}
+          </div>
+        )}
+        <ConflitosAgenda conflitos={conflitos} ocupado={salvando} onSubstituir={salvar}
+          onAjustar={() => { setConflitos([]); inputCheckin.current?.focus(); }} />
         <div className="rounded-xl border border-indigo-100 bg-indigo-50/50 p-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2">
@@ -394,6 +414,7 @@ export function HospedagemModal({
           <div>
             <label className="mb-1 block text-xs font-semibold text-slate-700">Check-in (Data)</label>
             <input
+              ref={inputCheckin}
               type="date"
               value={dataCheckin}
               onChange={(e) => setDataCheckin(e.target.value)}

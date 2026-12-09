@@ -23,6 +23,8 @@ services:
         sync: false
       - key: GOOGLE_MAPS_EMBED_API_KEY
         sync: false
+      - key: GOOGLE_PLACES_API_KEY
+        sync: false
       - key: NOMINATIM_USER_AGENT
         value: "PlanejadorViagem/1.0 (uso-pessoal)"
       - key: DJANGO_SUPERUSER_USERNAME

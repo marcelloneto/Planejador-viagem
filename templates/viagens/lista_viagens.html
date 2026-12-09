@@ -16,6 +16,10 @@
                                placeholder="Ex.: Férias Nordeste 2027"
                                value="{{ form.titulo.value|default:'' }}" required>
                     </div>
+                    <div class="mb-3">
+                        <label for="{{ form.cidade_origem.id_for_label }}" class="form-label small fw-bold">Cidade de origem</label>
+                        {{ form.cidade_origem }}
+                    </div>
                     <div class="row g-2 mb-3">
                         <div class="col-4">
                             <label class="form-label small fw-bold" for="{{ form.qtd_viajantes.id_for_label }}">Viajantes</label>

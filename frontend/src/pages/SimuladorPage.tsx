@@ -13,7 +13,7 @@ import {
   Star,
 } from 'lucide-react';
 import { apiRequest } from '../lib/api';
-import { extractSafeMapUrl, formatBRL, formatDateBR, formatDateTimeBR } from '../lib/format';
+import { extractSafeMapUrl, formatBRL, formatDateBR, formatDateTimeBR, urlGooglePlace } from '../lib/format';
 import { ResumoBar } from '../components/simulador/ResumoBar';
 import { EstadiasGrid } from '../components/simulador/EstadiasGrid';
 import { Cronograma24h } from '../components/simulador/Cronograma24h';
@@ -24,6 +24,9 @@ import { LinkModal } from '../components/simulador/LinkModal';
 import { ImportarJsonModal } from '../components/simulador/ImportarJsonModal';
 import { ConfigViagemModal } from '../components/simulador/ConfigViagemModal';
 import { MapaModal } from '../components/simulador/MapaModal';
+import { Modal } from '../components/Modal';
+import { CompararCenarios } from '../components/simulador/CompararCenarios';
+import { ConflitosAgenda, conflitosDaResposta, type ConflitoAgenda } from '../components/simulador/ConflitosAgenda';
 import type {
   Aeroporto,
   Cidade,
@@ -37,6 +40,12 @@ import type {
 } from '../types';
 
 type AbaAtiva = 'deslocamentos' | 'hospedagens' | 'passeios' | 'links';
+type AcaoAgenda = {
+  url: string;
+  method: 'POST' | 'PATCH';
+  body: Record<string, number | string | boolean>;
+  ajustar: () => void;
+};
 
 export function SimuladorPage() {
   const { viagemId } = useParams();
@@ -51,6 +60,8 @@ export function SimuladorPage() {
   const [erro, setErro] = useState('');
   const [sucesso, setSucesso] = useState('');
   const [aba, setAba] = useState<AbaAtiva>('deslocamentos');
+  const [agendaOcupada, setAgendaOcupada] = useState(false);
+  const [pendencia, setPendencia] = useState<{ acao: AcaoAgenda; conflitos: ConflitoAgenda[] } | null>(null);
 
   // Modais
   const [modalDeslocamento, setModalDeslocamento] = useState(false);
@@ -131,40 +142,63 @@ export function SimuladorPage() {
     window.setTimeout(() => setSucesso((atual) => (atual === msg ? '' : atual)), 4000);
   };
 
-  const handleToggle = async (
+  const atualizarAgenda = async (acao: AcaoAgenda, substituir: number[] = []) => {
+    if (agendaOcupada) return;
+    setErro('');
+    setAgendaOcupada(true);
+    try {
+      const resp = await apiRequest<ViagemCompletaResponse>(acao.url, {
+        method: acao.method,
+        body: { ...acao.body, substituir_conflitos: substituir },
+      });
+      setDados(resp);
+      setPendencia(null);
+    } catch (err) {
+      const conflitos = conflitosDaResposta(err);
+      setPendencia(conflitos.length ? { acao, conflitos } : null);
+      if (!conflitos.length) setErro(err instanceof Error ? err.message : 'Não foi possível atualizar o roteiro.');
+    } finally {
+      setAgendaOcupada(false);
+    }
+  };
+
+  const handleToggle = (
     tipo: 'deslocamento' | 'hospedagem' | 'passeio',
     itemId: number,
     selecionado: boolean
   ) => {
     if (!dados) return;
-    setErro('');
-    try {
-      const resp = await apiRequest<ViagemCompletaResponse>(`/api/viagens/${idNum}/toggle/`, {
-        method: 'POST',
-        body: { tipo, id: itemId, selecionado },
-      });
-      setDados(resp);
-    } catch (err) {
-      setErro(err instanceof Error ? err.message : 'Não foi possível alternar o item.');
-    }
+    atualizarAgenda({
+      url: `/api/viagens/${idNum}/toggle/`,
+      method: 'POST',
+      body: { tipo, id: itemId, selecionado },
+      ajustar: () => {
+        const trecho = tipo === 'deslocamento' && dados.deslocamentos.find((item) => item.id === itemId);
+        const hotel = tipo === 'hospedagem' && dados.hospedagens.find((item) => item.id === itemId);
+        if (trecho) {
+          setEditDeslocamento({ ...trecho, selecionado: true });
+          setModalDeslocamento(true);
+        }
+        if (hotel) {
+          setEditHospedagem({ ...hotel, selecionado: true });
+          setModalHospedagem(true);
+        }
+      },
+    });
   };
 
-  const handleDiariasChange = async (hotelId: number, quantidadeDiarias: number) => {
-    if (!dados) return;
+  const handleDiariasChange = (hotel: Hospedagem, quantidadeDiarias: number) => {
     const qtd = Math.max(1, quantidadeDiarias || 1);
-    setErro('');
-    try {
-      const resp = await apiRequest<ViagemCompletaResponse>(
-        `/api/viagens/${idNum}/hospedagens/${hotelId}/`,
-        {
-          method: 'PATCH',
-          body: { quantidade_diarias: qtd },
-        }
-      );
-      setDados(resp);
-    } catch (err) {
-      setErro(err instanceof Error ? err.message : 'Erro ao atualizar diárias.');
-    }
+    if (qtd === hotel.quantidade_diarias) return;
+    atualizarAgenda({
+      url: `/api/viagens/${idNum}/hospedagens/${hotel.id}/`,
+      method: 'PATCH',
+      body: { quantidade_diarias: qtd },
+      ajustar: () => {
+        setEditHospedagem({ ...hotel, quantidade_diarias: qtd });
+        setModalHospedagem(true);
+      },
+    });
   };
 
   const abrirMapa = (h: Hospedagem) => {
@@ -237,6 +271,17 @@ export function SimuladorPage() {
         onOpenImportJson={() => setModalImportar(true)}
         onOpenConfig={() => setModalConfig(true)}
       />
+
+      <CompararCenarios key={idNum} viagemId={idNum} />
+
+      {simulacao.avisos_planejamento.length > 0 && (
+        <details open className="mb-4 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-950">
+          <summary className="cursor-pointer font-semibold">Alertas do planejamento ({simulacao.avisos_planejamento.length})</summary>
+          <ul className="mt-2 list-disc space-y-1 pl-5">
+            {simulacao.avisos_planejamento.map((aviso, idx) => <li key={idx}>{aviso}</li>)}
+          </ul>
+        </details>
+      )}
 
       <EstadiasGrid
         estadias={simulacao.estadias_destinos}
@@ -322,6 +367,14 @@ export function SimuladorPage() {
                           {d.companhia_ou_descricao && (
                             <div className="mt-0.5 text-xs text-slate-600">{d.companhia_ou_descricao}</div>
                           )}
+                          {(d.origem_place_id || d.destino_place_id) && (
+                            <div className="mt-1 flex flex-wrap gap-3 text-xs text-indigo-700">
+                              {d.origem_place_id && <a className="underline" target="_blank" rel="noopener noreferrer"
+                                href={urlGooglePlace(d.origem_place_id, d.origem_cidade_nome)}>Saída no Google Maps</a>}
+                              {d.destino_place_id && <a className="underline" target="_blank" rel="noopener noreferrer"
+                                href={urlGooglePlace(d.destino_place_id, d.destino_cidade_nome)}>Chegada no Google Maps</a>}
+                            </div>
+                          )}
 
                           {ehCarro && (
                             <div className="mt-2 flex flex-wrap gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-[11px]">
@@ -377,6 +430,7 @@ export function SimuladorPage() {
                             <input
                               type="checkbox"
                               checked={d.selecionado}
+                              disabled={agendaOcupada}
                               onChange={(e) => handleToggle('deslocamento', d.id, e.target.checked)}
                               className="h-4 w-4 cursor-pointer rounded border-slate-300 text-indigo-600"
                               title="Ativar / desativar no orçamento"
@@ -464,10 +518,15 @@ export function SimuladorPage() {
                           <input
                             type="number"
                             min={1}
-                            value={h.quantidade_diarias}
-                            onChange={(e) =>
-                              handleDiariasChange(h.id, parseInt(e.target.value, 10) || 1)
-                            }
+                            key={h.quantidade_diarias}
+                            defaultValue={h.quantidade_diarias}
+                            disabled={agendaOcupada}
+                            aria-label={`Diárias de ${h.nome}`}
+                            onBlur={(e) => {
+                              const quantidade = parseInt(e.target.value, 10);
+                              e.target.value = String(h.quantidade_diarias);
+                              if (quantidade > 0) handleDiariasChange(h, quantidade);
+                            }}
                             className="w-16 rounded-lg border border-slate-300 px-2 py-0.5 text-xs"
                           />
                           {(h.url_mapa_embed_efetiva || h.link_mapa_embed) && (
@@ -503,7 +562,7 @@ export function SimuladorPage() {
                           <input
                             type="checkbox"
                             checked={Boolean(h.selecionado && h.data_checkin)}
-                            disabled={!h.data_checkin}
+                            disabled={!h.data_checkin || agendaOcupada}
                             onChange={(e) => handleToggle('hospedagem', h.id, e.target.checked)}
                             title={
                               h.data_checkin
@@ -581,6 +640,7 @@ export function SimuladorPage() {
                           <input
                             type="checkbox"
                             checked={p.selecionado}
+                            disabled={agendaOcupada}
                             onChange={(e) => handleToggle('passeio', p.id, e.target.checked)}
                             className="h-4 w-4 cursor-pointer rounded border-slate-300 text-indigo-600"
                           />
@@ -669,10 +729,18 @@ export function SimuladorPage() {
       </div>
 
       {/* Modais */}
+      {pendencia && (
+        <Modal open onClose={() => { if (!agendaOcupada) setPendencia(null); }} title="Resolver sobreposição de datas">
+          <ConflitosAgenda conflitos={pendencia.conflitos} ocupado={agendaOcupada}
+            onAjustar={() => { pendencia.acao.ajustar(); setPendencia(null); }}
+            onSubstituir={(ids) => atualizarAgenda(pendencia.acao, ids)} />
+        </Modal>
+      )}
       <DeslocamentoModal
         open={modalDeslocamento}
         onClose={() => setModalDeslocamento(false)}
         viagemId={idNum}
+        cidadeOrigemViagem={viagem.cidade_origem}
         editando={editDeslocamento}
         cidades={cidades}
         aeroportos={aeroportos}
@@ -738,6 +806,7 @@ export function SimuladorPage() {
         open={modalConfig}
         onClose={() => setModalConfig(false)}
         viagem={viagem}
+        cidades={cidades}
         onSaved={(resp) => {
           setDados(resp);
           notificarSucesso('Configurações da viagem salvas!');

@@ -46,11 +46,30 @@ Aplicação web em Django para planejamento financeiro e logístico de viagens, 
    ```
    > Para desenvolvimento com hot-reload do React, rode também `npm run dev` dentro de `frontend/` e acesse `http://127.0.0.1:5173/`.
 
+## Roteiro e comparação
+
+Ao criar uma viagem, escolha a cidade de origem. O simulador sugere essa cidade
+no primeiro trecho e usa as chegadas e hospedagens ativas para avisar sobre
+divergências de localização. Para comparar alternativas, salve os itens ativos em
+**Comparar combinações A e B**, troque a seleção no simulador e salve a segunda
+combinação. Cada combinação referencia os itens da viagem e recalcula os valores
+quando eles são editados.
+
+## Busca de locais
+
+Habilite **Places API (New)** no projeto do Google Cloud e configure
+`GOOGLE_PLACES_API_KEY` no ambiente Django para ativar a busca por endereços,
+aeroportos e rodoviárias. A busca pode usar `GOOGLE_MAPS_API_KEY` se essa chave
+já tiver acesso ao Places API (New). O catálogo
+local de cidades e aeroportos com IATA funciona sem a chave. Ao selecionar um
+local, o app tenta identificar sua cidade no catálogo e guarda o identificador
+do ponto do Google Maps no trecho.
+
 ## Comandos úteis
 
-- **Importar lote via CLI**:
+- **Importar lote via CLI**. Inclua o ID da cidade de origem ao criar uma viagem pelo comando.
   ```powershell
-  python manage.py importar_lote dados_importacao/lote_01.json --usuario <username> --viagem "Minha Viagem" --viajantes 2
+  python manage.py importar_lote dados_importacao/lote_01.json --usuario <username> --viagem "Minha Viagem" --viajantes 2 --cidade-origem <id-da-cidade>
   ```
 - **Verificar integridade e migrações**:
   ```powershell

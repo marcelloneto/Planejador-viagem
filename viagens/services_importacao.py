@@ -5,6 +5,7 @@ from django.utils.timezone import is_naive, make_aware
 
 from lugares.models import Aeroporto, Cidade
 from lugares.services import obter_ou_calcular_rota
+from simulador.planejamento import ConflitoAgenda, substituir_sobreposicoes, titulo_item
 from .models import Deslocamento, Hospedagem, LinkSalvo, Passeio, Viagem
 
 
@@ -104,6 +105,7 @@ def _normalizar_payload_em_grupos(payload) -> dict[str, list[dict]]:
 
 @transaction.atomic
 def importar_dados_viagem(viagem: Viagem, user, payload, calcular_rotas: bool = True) -> dict[str, int]:
+    Viagem.objects.select_for_update().only('pk').get(pk=viagem.pk)
     grupos = _normalizar_payload_em_grupos(payload)
     contadores = {'deslocamento': 0, 'hospedagem': 0, 'passeio': 0, 'link': 0}
 
@@ -135,6 +137,8 @@ def importar_dados_viagem(viagem: Viagem, user, payload, calcular_rotas: bool = 
             raise ValueError(
                 "Deslocamento inválido: origem, destino, data_hora_saida e data_hora_chegada são obrigatórios."
             )
+        if dt_chegada <= dt_saida:
+            raise ValueError("Deslocamento inválido: a chegada deve ser posterior à saída.")
 
         meio = d.get('meio_transporte', Deslocamento.MeioTransporte.AVIAO)
         if meio not in meios_validos:
@@ -156,7 +160,7 @@ def importar_dados_viagem(viagem: Viagem, user, payload, calcular_rotas: bool = 
         preco_gas = _to_decimal(d.get('preco_combustivel_litro'), None)
         preco_alc = _to_decimal(d.get('preco_alcool_litro'), None)
 
-        Deslocamento.objects.create(
+        item = Deslocamento(
             viagem=viagem,
             origem_cidade=origem,
             destino_cidade=destino,
@@ -179,6 +183,7 @@ def importar_dados_viagem(viagem: Viagem, user, payload, calcular_rotas: bool = 
             dias_aluguel=max(0, _to_int(d.get('dias_aluguel'), 0)),
             selecionado=bool(d.get('selecionado', True)),
         )
+        _salvar_item_importado(item)
         contadores['deslocamento'] += 1
 
     # 2. Hospedagens
@@ -199,7 +204,7 @@ def importar_dados_viagem(viagem: Viagem, user, payload, calcular_rotas: bool = 
         if regime not in regimes_validos:
             regime = Hospedagem.RegimeAlimentacao.CAFE_MANHA
 
-        Hospedagem.objects.create(
+        item = Hospedagem(
             viagem=viagem,
             cidade=cidade,
             nome=h.get('nome') or 'Hospedagem Importada',
@@ -219,6 +224,7 @@ def importar_dados_viagem(viagem: Viagem, user, payload, calcular_rotas: bool = 
             observacoes=h.get('observacoes_extracao') or h.get('observacoes', '') or '',
             selecionado=bool(h.get('selecionado', False)),
         )
+        _salvar_item_importado(item)
         contadores['hospedagem'] += 1
 
     # 3. Passeios
@@ -283,3 +289,14 @@ def importar_dados_viagem(viagem: Viagem, user, payload, calcular_rotas: bool = 
         contadores['link'] += 1
 
     return contadores
+
+
+def _salvar_item_importado(item):
+    try:
+        substituir_sobreposicoes(item)
+    except ConflitoAgenda as exc:
+        raise ValueError(
+            f'{titulo_item(item)} está sobreposto a um item ativo. '
+            'Ajuste o período ou importe essa alternativa com "selecionado": false.'
+        ) from exc
+    item.save()

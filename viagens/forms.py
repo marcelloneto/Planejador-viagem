@@ -62,7 +62,11 @@ class ViagemCriarForm(BootstrapFormMixin, forms.ModelForm):
 
     class Meta:
         model = Viagem
-        fields = ['titulo', 'qtd_viajantes', 'preco_combustivel_padrao', 'preco_alcool_padrao']
+        fields = ['titulo', 'cidade_origem', 'qtd_viajantes', 'preco_combustivel_padrao', 'preco_alcool_padrao']
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields['cidade_origem'].required = True
 
 
 class ViagemConfigForm(BootstrapFormMixin, forms.ModelForm):
@@ -147,6 +151,7 @@ class DeslocamentoForm(BootstrapFormMixin, forms.ModelForm):
 
 
 class HospedagemForm(BootstrapFormMixin, forms.ModelForm):
+    quantidade_diarias = forms.IntegerField(min_value=1, initial=1, label="Quantidade de diárias")
     data_checkin = forms.DateField(
         required=False,
         input_formats=['%Y-%m-%d', '%d/%m/%Y'],
