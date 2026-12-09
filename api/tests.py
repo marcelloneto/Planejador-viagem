@@ -400,6 +400,69 @@ class ApiRestTests(TestCase):
         params = parse_qs(urlparse(hotel.url_google_maps_externo).query)
         self.assertEqual(params['query_place_id'], ['hotel-place-id'])
 
+    def test_autocomplete_places_sugere_hotel_com_cidade_sem_place_details(self):
+        import json
+        import os
+        from io import BytesIO
+
+        self.client.force_login(self.user)
+        dados = {'suggestions': [
+            {'placePrediction': {
+                'placeId': 'hotel-sugerido',
+                'structuredFormat': {
+                    'mainText': {'text': 'Hotel Central'},
+                    'secondaryText': {'text': 'Av. Central, Recife - PE, Brasil'},
+                },
+            }},
+            {'placePrediction': {
+                'placeId': 'outro-hotel',
+                'structuredFormat': {
+                    'mainText': {'text': 'Hotel Central'},
+                    'secondaryText': {'text': 'Recife - PB, Brasil'},
+                },
+            }},
+        ]}
+        with patch.dict(os.environ, {'GOOGLE_PLACES_API_KEY': 'chave-de-teste'}), patch(
+            'lugares.services_places.urllib.request.urlopen', return_value=BytesIO(json.dumps(dados).encode()),
+        ) as chamada:
+            resp = self.client.get(reverse('api:lugares_sugestoes'), {
+                'q': 'Hotel Cen', 'tipo': 'lodging', 'cidade': self.c_recife.id,
+            })
+        self.assertEqual(resp.status_code, 200)
+        primeira, segunda = resp.json()['resultados']
+        self.assertEqual(primeira['id'], 'hotel-sugerido')
+        self.assertEqual(primeira['cidade_id'], self.c_recife.id)
+        self.assertIsNone(segunda['cidade_id'])
+        chamada.assert_called_once()
+        req = chamada.call_args.args[0]
+        self.assertTrue(req.full_url.endswith('/places:autocomplete'))
+        payload = json.loads(req.data)
+        self.assertEqual(payload['input'], 'Hotel Cen, Recife - PE')
+        self.assertIn('hotel', payload['includedPrimaryTypes'])
+
+    def test_autocomplete_places_filtra_cidades_e_valida_termo_curto(self):
+        import json
+        import os
+        from io import BytesIO
+
+        self.client.force_login(self.user)
+        dados = {'suggestions': [{'placePrediction': {
+            'placeId': 'recife-sugerida',
+            'structuredFormat': {
+                'mainText': {'text': 'Recife'}, 'secondaryText': {'text': 'PE, Brasil'},
+            },
+        }}]}
+        url = reverse('api:lugares_sugestoes')
+        with patch.dict(os.environ, {'GOOGLE_PLACES_API_KEY': 'chave-de-teste'}), patch(
+            'lugares.services_places.urllib.request.urlopen', return_value=BytesIO(json.dumps(dados).encode()),
+        ) as chamada:
+            self.assertEqual(self.client.get(url, {'q': 'Re', 'tipo': 'cidade'}).status_code, 400)
+            resp = self.client.get(url, {'q': 'Rec', 'tipo': 'cidade'})
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.json()['resultados'][0]['cidade_id'], self.c_recife.id)
+        chamada.assert_called_once()
+        self.assertEqual(json.loads(chamada.call_args.args[0].data)['includedPrimaryTypes'], ['(cities)'])
+
     def test_endpoint_clima_viagem_respeita_permissao(self):
         from unittest.mock import patch
 

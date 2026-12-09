@@ -28,7 +28,7 @@ from core.models import Veiculo
 from lugares.models import Aeroporto, Cidade, RotaRodoviaria
 from lugares.services import obter_ou_calcular_rota
 from lugares.services_clima import obter_clima_viagem
-from lugares.services_places import buscar_places, TIPOS_BUSCA
+from lugares.services_places import TIPOS_AUTOCOMPLETE, TIPOS_BUSCA, buscar_places, sugerir_places
 from simulador.planejamento import (
     ConflitoAgenda, aviso_localizacao, conflito_item, local_previsto, substituir_sobreposicoes,
 )
@@ -371,11 +371,13 @@ class BuscaPlacesThrottle(UserRateThrottle):
 
 class BuscaPlacesView(APIView):
     throttle_classes = [BuscaPlacesThrottle]
+    tipos = TIPOS_BUSCA
+    pesquisar = staticmethod(buscar_places)
 
     def get(self, request):
         consulta = request.query_params.get('q', '').strip()
         tipo = request.query_params.get('tipo', '')
-        if not 3 <= len(consulta) <= 180 or (tipo and tipo not in TIPOS_BUSCA):
+        if not 3 <= len(consulta) <= 180 or (tipo and tipo not in self.tipos):
             return Response({'erro': 'Informe uma busca de 3 a 180 caracteres e um tipo válido.'}, status=400)
         cidade = None
         if cidade_id := request.query_params.get('cidade'):
@@ -383,12 +385,17 @@ class BuscaPlacesView(APIView):
                 return Response({'erro': 'Cidade inválida.'}, status=400)
             cidade = Cidade.objects.filter(pk=int(cidade_id)).first()
         try:
-            resultados = buscar_places(consulta, tipo, cidade)
+            resultados = self.pesquisar(consulta, tipo, cidade)
         except ValueError as exc:
             return Response({'erro': str(exc)}, status=503)
         except RuntimeError as exc:
             return Response({'erro': str(exc)}, status=502)
         return Response({'resultados': resultados})
+
+
+class SugestoesPlacesView(BuscaPlacesView):
+    tipos = TIPOS_AUTOCOMPLETE
+    pesquisar = staticmethod(sugerir_places)
 
 
 class RotaCalcularView(APIView):

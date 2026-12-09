@@ -73,6 +73,17 @@ Como a busca solicita nome, endereço e componentes do endereço, ela usa o SKU
 [tabela de preços do Google Maps Platform](https://developers.google.com/maps/billing-and-pricing/pricing#places-api-new).
 Selecionar um resultado usa os dados da própria busca, sem chamar Place Details.
 
+Na busca do Google Maps, marque **Sugerir enquanto digito** para usar o
+Autocomplete (New). O app envia sugestões a partir de três caracteres, após
+450 ms de pausa. A seleção dos resultados usa o identificador retornado pela
+sugestão e tenta associar a cidade a partir do texto apresentado. A lupa continua
+disponível para uma busca completa.
+
+Cada requisição de sugestões usa o SKU **Autocomplete Requests**, com franquia
+de **10.000 chamadas por mês**. O catálogo local continua disponível com o
+Autocomplete desativado. As chamadas de busca completa seguem a franquia
+separada do Text Search Pro.
+
 ## Comandos úteis
 
 - **Importar lote via CLI**. Inclua o ID da cidade de origem ao criar uma viagem pelo comando.

@@ -21,6 +21,7 @@ urlpatterns = [
     path('aeroportos/<int:aeroporto_id>/', views.AeroportoDetailView.as_view(), name='aeroportos_detail'),
     path('rotas/calcular/', views.RotaCalcularView.as_view(), name='rotas_calcular'),
     path('lugares/buscar/', views.BuscaPlacesView.as_view(), name='lugares_buscar'),
+    path('lugares/sugestoes/', views.SugestoesPlacesView.as_view(), name='lugares_sugestoes'),
 
     # Viagens & Simulador
     path('viagens/', views.ViagemListCreateView.as_view(), name='viagens_list'),
