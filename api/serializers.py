@@ -130,7 +130,7 @@ class HospedagemSerializer(serializers.ModelSerializer):
         model = Hospedagem
         fields = [
             'id', 'viagem', 'cidade', 'cidade_nome', 'cidade_estado',
-            'nome', 'endereco', 'link_reserva', 'link_mapa_embed',
+            'nome', 'endereco', 'link_reserva', 'link_mapa_embed', 'google_place_id',
             'url_mapa_embed_efetiva', 'url_google_maps_externo',
             'valor_diaria', 'quantidade_diarias', 'taxa_limpeza_ou_servico',
             'data_checkin', 'data_checkout_calculada',

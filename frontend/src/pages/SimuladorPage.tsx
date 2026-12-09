@@ -54,6 +54,9 @@ export function SimuladorPage() {
   const [dados, setDados] = useState<ViagemCompletaResponse | null>(null);
   const [clima, setClima] = useState<ClimaViagemResponse | null>(null);
   const [cidades, setCidades] = useState<Cidade[]>([]);
+  const adicionarCidadeAoCatalogo = (cidade: Cidade) => {
+    setCidades((lista) => [...lista, cidade].sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR')));
+  };
   const [aeroportos, setAeroportos] = useState<Aeroporto[]>([]);
   const [veiculos, setVeiculos] = useState<Veiculo[]>([]);
   const [loading, setLoading] = useState(true);
@@ -529,7 +532,12 @@ export function SimuladorPage() {
                             }}
                             className="w-16 rounded-lg border border-slate-300 px-2 py-0.5 text-xs"
                           />
-                          {(h.url_mapa_embed_efetiva || h.link_mapa_embed) && (
+                          {h.google_place_id ? (
+                            <a href={h.url_google_maps_externo} target="_blank" rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50/70 px-2 py-0.5 text-xs font-medium text-indigo-700 hover:bg-indigo-100">
+                              <MapPin className="h-3 w-3" aria-hidden="true" /> Google Maps
+                            </a>
+                          ) : (h.url_mapa_embed_efetiva || h.link_mapa_embed) && (
                             <button
                               type="button"
                               onClick={() => abrirMapa(h)}
@@ -744,6 +752,7 @@ export function SimuladorPage() {
         editando={editDeslocamento}
         cidades={cidades}
         aeroportos={aeroportos}
+        onCidadeCriada={adicionarCidadeAoCatalogo}
         veiculos={veiculos}
         onSaved={(resp) => {
           setDados(resp);
@@ -757,6 +766,7 @@ export function SimuladorPage() {
         viagemId={idNum}
         editando={editHospedagem}
         cidades={cidades}
+        onCidadeCriada={adicionarCidadeAoCatalogo}
         onSaved={(resp) => {
           setDados(resp);
           notificarSucesso('Hospedagem atualizada!');

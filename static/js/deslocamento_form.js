@@ -1,3 +1,22 @@
+function configurarHorarioChegada(formEl) {
+    const saida = formEl.querySelector('[name="data_hora_saida"]');
+    const chegada = formEl.querySelector('[name="data_hora_chegada"]');
+    if (!saida || !chegada) return;
+
+    const ajustar = () => {
+        chegada.disabled = !saida.value;
+        const partida = Date.parse(`${saida.value}Z`);
+        chegada.min = Number.isFinite(partida) ? new Date(partida + 60_000).toISOString().slice(0, 16) : "";
+        if (saida.value && chegada.value < saida.value) chegada.value = "";
+    };
+    saida.addEventListener("input", ajustar);
+    saida.addEventListener("change", ajustar);
+    chegada.addEventListener("focus", () => {
+        if (!chegada.value && saida.value) chegada.value = saida.value;
+    });
+    ajustar();
+}
+
 function configurarVisibilidadeDeslocamento(formEl, { modoModal }) {
     if (!formEl) return;
     const selMeio = formEl.querySelector('[name="meio_transporte"]');
@@ -314,6 +333,7 @@ function inicializarFormulariosDeslocamento() {
     const modalEl = document.getElementById("modalNovoDeslocamento");
     const formModal = modalEl ? modalEl.querySelector("form") : null;
     if (formModal) {
+        configurarHorarioChegada(formModal);
         configurarVisibilidadeDeslocamento(formModal, { modoModal: true });
         configurarRecalculoRota(formModal, {
             btnEl: document.getElementById("btn-recalcular-rota-modal"),
@@ -333,6 +353,7 @@ function inicializarFormulariosDeslocamento() {
 
     const formEditar = document.getElementById("form-editar-item");
     if (formEditar && formEditar.querySelector('[name="meio_transporte"]')) {
+        configurarHorarioChegada(formEditar);
         configurarVisibilidadeDeslocamento(formEditar, { modoModal: false });
         configurarRecalculoRota(formEditar, {
             btnEl: document.getElementById("btn-recalcular-rota"),

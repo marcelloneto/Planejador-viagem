@@ -215,6 +215,15 @@ function renderizarSimulacao(sim) {
     const r = sim.resumo;
     document.getElementById("resumo-total").textContent = formatarBRL(r.custo_total_geral);
     document.getElementById("resumo-pessoa").textContent = formatarBRL(r.custo_por_pessoa);
+    document.getElementById("resumo-trajetos").textContent = formatarBRL(r.custo_deslocamentos);
+    document.getElementById("resumo-hospedagem").textContent = formatarBRL(r.custo_hospedagens);
+    document.getElementById("resumo-passeios").textContent = formatarBRL(r.custo_passeios);
+    const outros = (
+        Math.round(r.custo_total_geral * 100) - Math.round(r.custo_deslocamentos * 100)
+        - Math.round(r.custo_hospedagens * 100) - Math.round(r.custo_passeios * 100)
+    ) / 100;
+    document.getElementById("resumo-outros").textContent = formatarBRL(outros);
+    document.getElementById("resumo-outros-card").classList.toggle("d-none", outros === 0);
     document.getElementById("resumo-util").textContent = `${r.tempo_total_util_h}h útil`;
     document.getElementById("resumo-transito").textContent = `${r.tempo_total_transito_h}h transp.`;
 

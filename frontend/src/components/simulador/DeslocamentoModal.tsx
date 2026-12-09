@@ -2,10 +2,11 @@ import React, { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Clock, Plane, RefreshCw, Sparkles, Trash2 } from 'lucide-react';
 import { Modal } from '../Modal';
 import { BuscaPlaces, type LugarEncontrado } from '../BuscaPlaces';
+import { CidadeBusca } from '../CidadeBusca';
 import { ConflitosAgenda, conflitosDaResposta, type ConflitoAgenda } from './ConflitosAgenda';
 import { useLocalPrevisto } from './useLocalPrevisto';
 import { apiRequest } from '../../lib/api';
-import { normalizeDecimalInput, toDateTimeLocal } from '../../lib/format';
+import { normalizeDecimalInput, somarMinutosHorarioLocal, toDateTimeLocal } from '../../lib/format';
 import type {
   Aeroporto,
   Cidade,
@@ -24,6 +25,7 @@ interface Props {
   editando: Deslocamento | null;
   cidades: Cidade[];
   aeroportos: Aeroporto[];
+  onCidadeCriada: (cidade: Cidade) => void;
   veiculos: Veiculo[];
   onSaved: (resp: ViagemCompletaResponse) => void;
 }
@@ -36,6 +38,7 @@ export function DeslocamentoModal({
   editando,
   cidades,
   aeroportos,
+  onCidadeCriada,
   veiculos,
   onSaved,
 }: Props) {
@@ -44,8 +47,8 @@ export function DeslocamentoModal({
   const [destinoCidade, setDestinoCidade] = useState('');
   const [origemAero, setOrigemAero] = useState('');
   const [destinoAero, setDestinoAero] = useState('');
-  const [origemPlace, setOrigemPlace] = useState<{ id: string; nome: string } | null>(null);
-  const [destinoPlace, setDestinoPlace] = useState<{ id: string; nome: string } | null>(null);
+  const [origemPlace, setOrigemPlace] = useState<{ id: string; nome: string; cidadeId: number | null } | null>(null);
+  const [destinoPlace, setDestinoPlace] = useState<{ id: string; nome: string; cidadeId: number | null } | null>(null);
   const [companhia, setCompanhia] = useState('');
   const [saida, setSaida] = useState('');
   const [chegada, setChegada] = useState('');
@@ -89,14 +92,6 @@ export function DeslocamentoModal({
     return `${h}h ${m}min`;
   };
 
-  const somarHorasDateTimeLocal = (saidaLocal: string, duracaoH: number): string => {
-    const base = new Date(saidaLocal);
-    if (Number.isNaN(base.getTime())) return '';
-    const destino = new Date(base.getTime() + Math.round(duracaoH * 60) * 60 * 1000);
-    const pad = (n: number) => String(n).padStart(2, '0');
-    return `${destino.getFullYear()}-${pad(destino.getMonth() + 1)}-${pad(destino.getDate())}T${pad(destino.getHours())}:${pad(destino.getMinutes())}`;
-  };
-
   useEffect(() => {
     if (!open) return;
     setErro('');
@@ -114,8 +109,10 @@ export function DeslocamentoModal({
       setDestinoCidade(String(editando.destino_cidade));
       setOrigemAero(editando.origem_aeroporto ? String(editando.origem_aeroporto) : '');
       setDestinoAero(editando.destino_aeroporto ? String(editando.destino_aeroporto) : '');
-      setOrigemPlace(editando.origem_place_id ? { id: editando.origem_place_id, nome: 'Ponto de saída vinculado' } : null);
-      setDestinoPlace(editando.destino_place_id ? { id: editando.destino_place_id, nome: 'Ponto de chegada vinculado' } : null);
+      setOrigemPlace(editando.origem_place_id
+        ? { id: editando.origem_place_id, nome: 'Ponto de saída vinculado', cidadeId: editando.origem_cidade } : null);
+      setDestinoPlace(editando.destino_place_id
+        ? { id: editando.destino_place_id, nome: 'Ponto de chegada vinculado', cidadeId: editando.destino_cidade } : null);
       setCompanhia(editando.companhia_ou_descricao || '');
       setSaida(toDateTimeLocal(editando.data_hora_saida));
       setChegada(toDateTimeLocal(editando.data_hora_chegada));
@@ -216,9 +213,8 @@ export function DeslocamentoModal({
       const durH = Number(data.duracao_horas || 0);
       setDuracaoRotaHoras(durH > 0 ? durH : null);
 
-      if (saida && durH > 0 && !chegada) {
-        const chegadaCalc = somarHorasDateTimeLocal(saida, durH);
-        if (chegadaCalc) setChegada(chegadaCalc);
+      if (saida && durH > 0) {
+        setChegada((atual) => atual > saida ? atual : somarMinutosHorarioLocal(saida, durH * 60));
       }
 
       const duracaoTxt = durH > 0 ? ` · ~${formatarDuracaoHoras(durH)}` : '';
@@ -340,7 +336,7 @@ export function DeslocamentoModal({
     }
   };
 
-  const alterarCidade = (lado: 'origem' | 'destino', cidade: string, lugar?: LugarEncontrado) => {
+  const alterarCidade = (lado: 'origem' | 'destino', cidade: string, aeroporto?: Aeroporto, lugar?: LugarEncontrado) => {
     const origem = lado === 'origem';
     const anterior = origem ? origemCidade : destinoCidade;
     const setPlace = origem ? setOrigemPlace : setDestinoPlace;
@@ -349,14 +345,27 @@ export function DeslocamentoModal({
     if (cidade !== anterior) {
       setCidade(cidade);
       setAero('');
-      if (!lugar && anterior) setPlace(null);
+      if (!lugar) setPlace((ponto) => ponto?.cidadeId ? null : ponto);
       if (ehCarro) {
+        consultaRotaAtual.current?.abort();
+        setCalculandoRota(false);
         setDistanciaKm('0.0');
         setPedagios('0.00');
-        calcularRota(false, origem ? cidade : origemCidade, origem ? destinoCidade : cidade, '0.00');
+        setDuracaoRotaHoras(null);
+        setStatusRota('');
+        setAvisoRota('');
       }
     }
-    if (lugar) setPlace({ id: lugar.id, nome: lugar.nome });
+    if (aeroporto) {
+      setAero(String(aeroporto.id));
+      setPlace(null);
+    }
+    if (lugar) setPlace({ id: lugar.id, nome: lugar.nome, cidadeId: lugar.cidade_id });
+  };
+
+  const alterarSaida = (novaSaida: string) => {
+    setSaida(novaSaida);
+    if (novaSaida && chegada <= novaSaida) setChegada('');
   };
 
   const handleExcluir = async () => {
@@ -443,48 +452,26 @@ export function DeslocamentoModal({
             </select>
           </div>
           <div>
-            <label htmlFor="cidade-trecho-origem" className="mb-1 block text-xs font-semibold text-slate-700">Cidade de saída</label>
-            <select
-              id="cidade-trecho-origem"
-              required
-              value={origemCidade}
-              onChange={(e) => alterarCidade('origem', e.target.value)}
-              className="w-full rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-sm outline-none focus:border-indigo-500"
-            >
-              <option value="">Selecione...</option>
-              {cidades.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.nome} - {c.estado}
-                </option>
-              ))}
-            </select>
+            <CidadeBusca label="Cidade de saída" cidades={cidades} valor={origemCidade}
+              aeroportos={ehAviao ? aeroportos : undefined} onCidadeCriada={onCidadeCriada}
+              onSelecionar={(cidade, aeroporto) => alterarCidade('origem', cidade, aeroporto)} />
             <BuscaPlaces
               key={meio} label="ponto de saída" localSelecionado={origemPlace?.nome}
-              tipoTerminal={ehAviao ? 'airport' : meio === 'ONIBUS' ? 'bus_station' : undefined}
-              onSelecionar={(lugar) => alterarCidade('origem', lugar.cidade_id?.toString() ?? origemCidade, lugar)}
+              tipo={ehAviao ? 'airport' : meio === 'ONIBUS' ? 'bus_station' : undefined}
+              cidadeId={origemCidade} consultaInicial={cidades.find((c) => String(c.id) === origemCidade)?.nome}
+              onSelecionar={(lugar) => alterarCidade('origem', lugar.cidade_id?.toString() ?? origemCidade, undefined, lugar)}
               onRemover={() => setOrigemPlace(null)}
             />
           </div>
           <div>
-            <label htmlFor="cidade-trecho-destino" className="mb-1 block text-xs font-semibold text-slate-700">Cidade de chegada</label>
-            <select
-              id="cidade-trecho-destino"
-              required
-              value={destinoCidade}
-              onChange={(e) => alterarCidade('destino', e.target.value)}
-              className="w-full rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-sm outline-none focus:border-indigo-500"
-            >
-              <option value="">Selecione...</option>
-              {cidades.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.nome} - {c.estado}
-                </option>
-              ))}
-            </select>
+            <CidadeBusca label="Cidade de chegada" cidades={cidades} valor={destinoCidade}
+              aeroportos={ehAviao ? aeroportos : undefined} onCidadeCriada={onCidadeCriada}
+              onSelecionar={(cidade, aeroporto) => alterarCidade('destino', cidade, aeroporto)} />
             <BuscaPlaces
               key={meio} label="ponto de chegada" localSelecionado={destinoPlace?.nome}
-              tipoTerminal={ehAviao ? 'airport' : meio === 'ONIBUS' ? 'bus_station' : undefined}
-              onSelecionar={(lugar) => alterarCidade('destino', lugar.cidade_id?.toString() ?? destinoCidade, lugar)}
+              tipo={ehAviao ? 'airport' : meio === 'ONIBUS' ? 'bus_station' : undefined}
+              cidadeId={destinoCidade} consultaInicial={cidades.find((c) => String(c.id) === destinoCidade)?.nome}
+              onSelecionar={(lugar) => alterarCidade('destino', lugar.cidade_id?.toString() ?? destinoCidade, undefined, lugar)}
               onRemover={() => setDestinoPlace(null)}
             />
           </div>
@@ -499,19 +486,26 @@ export function DeslocamentoModal({
               type="datetime-local"
               required
               value={saida}
-              onChange={(e) => setSaida(e.target.value)}
+              onChange={(e) => alterarSaida(e.target.value)}
               className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-indigo-500"
             />
           </div>
           <div>
-            <label className="mb-1 block text-xs font-semibold text-slate-700">Data/Hora Chegada</label>
+            <label htmlFor="trecho-chegada" className="mb-1 block text-xs font-semibold text-slate-700">Data e hora de chegada</label>
             <input
+              id="trecho-chegada"
               type="datetime-local"
+              min={somarMinutosHorarioLocal(saida, 1) || undefined}
+              disabled={!saida}
               required
-              value={chegada}
+              value={saida ? chegada || saida : ''}
               onChange={(e) => setChegada(e.target.value)}
-              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-indigo-500"
+              aria-describedby="trecho-chegada-ajuda"
+              className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm outline-none focus:border-indigo-500 disabled:bg-slate-100"
             />
+            <p id="trecho-chegada-ajuda" className="mt-1 text-xs text-slate-600">
+              {saida ? 'Escolha um horário posterior ao da saída.' : 'Informe primeiro a data e hora de saída.'}
+            </p>
           </div>
         </div>
 
@@ -613,7 +607,7 @@ export function DeslocamentoModal({
                   <button
                     type="button"
                     onClick={() => {
-                      const novaChegada = somarHorasDateTimeLocal(saida, duracaoRotaHoras);
+                      const novaChegada = somarMinutosHorarioLocal(saida, duracaoRotaHoras * 60);
                       if (novaChegada) setChegada(novaChegada);
                     }}
                     className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-white px-2 py-1 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-50"

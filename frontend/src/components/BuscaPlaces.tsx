@@ -13,33 +13,50 @@ export interface LugarEncontrado {
 
 interface Props {
   label: string;
-  tipoTerminal?: 'airport' | 'bus_station';
-  onSelecionar: (lugar: LugarEncontrado) => void;
+  tipo?: 'airport' | 'bus_station' | 'lodging';
+  cidadeId?: string;
+  consultaInicial?: string;
+  onSelecionar: (lugar: LugarEncontrado, termo: string) => void;
   exigirCidade?: boolean;
   localSelecionado?: string;
   onRemover?: () => void;
 }
 
+const FILTROS = { airport: 'Somente aeroportos', bus_station: 'Somente rodoviárias', lodging: 'Somente hospedagens' };
+const DICAS = {
+  airport: 'Busque pela cidade, pelo nome do aeroporto ou pelo código IATA.',
+  bus_station: 'Busque pela cidade ou pelo nome da rodoviária.',
+  lodging: 'Busque pelo nome do hotel. Selecionar a cidade antes ajuda a refinar o resultado.',
+};
+
 export function BuscaPlaces({
-  label, tipoTerminal, onSelecionar, exigirCidade, localSelecionado, onRemover,
+  label, tipo, cidadeId, consultaInicial, onSelecionar, exigirCidade, localSelecionado, onRemover,
 }: Props) {
   const inputId = useId();
   const [aberta, setAberta] = useState(false);
   const [consulta, setConsulta] = useState('');
-  const [apenasTerminais, setApenasTerminais] = useState(Boolean(tipoTerminal));
+  const [filtrarTipo, setFiltrarTipo] = useState(Boolean(tipo));
   const [lugares, setLugares] = useState<LugarEncontrado[] | null>(null);
   const [carregando, setCarregando] = useState(false);
   const [erro, setErro] = useState('');
+  const [ultimaConsulta, setUltimaConsulta] = useState('');
+  const [termoPesquisado, setTermoPesquisado] = useState('');
 
   const buscar = async () => {
-    if (consulta.trim().length < 3 || carregando) return;
+    const termo = consulta.trim();
+    if (termo.length < 3 || carregando) return;
+    const query = new URLSearchParams({ q: termo });
+    if (tipo && filtrarTipo) query.set('tipo', tipo);
+    if (cidadeId) query.set('cidade', cidadeId);
+    const parametros = query.toString();
+    if (parametros === ultimaConsulta && lugares !== null) return;
     setErro('');
     setLugares(null);
     setCarregando(true);
-    const query = new URLSearchParams({ q: consulta.trim() });
-    if (tipoTerminal && apenasTerminais) query.set('tipo', tipoTerminal);
     try {
-      const resposta = await apiRequest<{ resultados: LugarEncontrado[] }>(`/api/lugares/buscar/?${query}`);
+      const resposta = await apiRequest<{ resultados: LugarEncontrado[] }>(`/api/lugares/buscar/?${parametros}`);
+      setUltimaConsulta(parametros);
+      setTermoPesquisado(termo);
       setLugares(resposta.resultados);
     } catch (err) {
       setErro(err instanceof Error ? err.message : 'Falha ao pesquisar no Google Maps.');
@@ -57,12 +74,17 @@ export function BuscaPlaces({
           {onRemover && <button type="button" onClick={onRemover} className="text-indigo-700 underline">Remover ponto</button>}
         </div>
       )}
-      <button type="button" aria-expanded={aberta} onClick={() => setAberta(!aberta)} className="font-medium text-indigo-700 underline">
+      <button type="button" aria-expanded={aberta} onClick={() => {
+        if (!aberta && !consulta && consultaInicial) setConsulta(consultaInicial);
+        setAberta(!aberta);
+      }} className="font-medium text-indigo-700 underline">
         {aberta ? 'Fechar busca' : `Buscar ${label} no Google Maps`}
       </button>
       {aberta && (
         <div className="space-y-2 rounded-lg border border-slate-200 bg-white p-2">
-          <label htmlFor={inputId} className="block font-semibold text-slate-700">Nome ou endereço</label>
+          <label htmlFor={inputId} className="block font-semibold text-slate-700">
+            {tipo === 'airport' ? 'Cidade, nome ou IATA' : tipo === 'lodging' ? 'Nome do hotel ou cidade' : 'Nome ou endereço'}
+          </label>
           <div className="flex gap-1">
             <input
               id={inputId}
@@ -84,22 +106,25 @@ export function BuscaPlaces({
               <Search className="h-4 w-4" />
             </button>
           </div>
-          {tipoTerminal && (
+          {tipo && (
             <label className="flex items-center gap-1.5 text-slate-700">
-              <input type="checkbox" checked={apenasTerminais} onChange={(e) => setApenasTerminais(e.target.checked)} />
-              {tipoTerminal === 'airport' ? 'Somente aeroportos' : 'Somente rodoviárias'}
+              <input type="checkbox" checked={filtrarTipo} onChange={(e) => setFiltrarTipo(e.target.checked)} />
+              {FILTROS[tipo]}
             </label>
           )}
+          {tipo && <p className="text-slate-600">{DICAS[tipo]}</p>}
           {carregando && <p role="status">Pesquisando no Google Maps…</p>}
           {erro && <p role="alert" className="text-rose-700">{erro}</p>}
-          {lugares?.length === 0 && <p role="status">Nenhum local encontrado.</p>}
+          {lugares?.length === 0 && (
+            <p role="status">Nenhum local encontrado. Tente o nome completo ou retire o filtro antes de pesquisar novamente.</p>
+          )}
           {lugares && lugares.length > 0 && (
             <div>
               <ul className="divide-y divide-slate-100">
                 {lugares.map((lugar) => (
                   <li key={lugar.id} className="py-1">
                     <button type="button" disabled={exigirCidade && !lugar.cidade_id}
-                      onClick={() => { onSelecionar(lugar); setAberta(false); }}
+                      onClick={() => { onSelecionar(lugar, termoPesquisado); setAberta(false); }}
                       className="w-full rounded-md px-2 py-1.5 text-left hover:bg-indigo-50 disabled:opacity-60">
                       <span className="block font-semibold text-slate-900">{lugar.nome}</span>
                       <span className="block text-slate-600">{lugar.endereco}</span>

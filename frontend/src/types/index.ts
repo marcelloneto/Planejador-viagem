@@ -131,6 +131,7 @@ export interface Deslocamento {
 }
 
 export interface Hospedagem {
+  google_place_id: string;
   id: number;
   viagem: number;
   cidade: number;

@@ -318,6 +318,7 @@ class ApiRestTests(TestCase):
             'places': [{
                 'id': 'place-teste',
                 'displayName': {'text': 'Rodoviária'},
+                'types': ['bus_station', 'transit_station'],
                 'formattedAddress': 'Recife, PE',
                 'addressComponents': [
                     {'types': ['administrative_area_level_2'], 'longText': 'Recife'},
@@ -333,6 +334,71 @@ class ApiRestTests(TestCase):
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(resp.json()['resultados'][0]['cidade_id'], self.c_recife.id)
         self.assertEqual(json.loads(chamada.call_args.args[0].data)['includedType'], 'bus_station')
+
+    def test_places_reformula_busca_por_cidade_ou_iata_em_uma_chamada(self):
+        import json
+        import os
+        from io import BytesIO
+
+        Aeroporto.objects.create(cidade=self.c_londrina, nome='Aeroporto Governador José Richa', codigo_iata='LDB')
+        self.client.force_login(self.user)
+        dados = {'places': [
+            {'id': 'ldb', 'types': ['international_airport'], 'displayName': {'text': 'Aeroporto Governador José Richa'}},
+            {'id': 'centro', 'types': ['locality'], 'displayName': {'text': 'Londrina'}},
+        ]}
+        for termo in ('londrina', 'LDB'):
+            with self.subTest(termo=termo), patch.dict(os.environ, {'GOOGLE_PLACES_API_KEY': 'chave-de-teste'}), patch(
+                'lugares.services_places.urllib.request.urlopen', return_value=BytesIO(json.dumps(dados).encode()),
+            ) as chamada:
+                resp = self.client.get(reverse('api:lugares_buscar'), {'q': termo, 'tipo': 'airport'})
+                self.assertEqual(resp.status_code, 200)
+                self.assertEqual([lugar['id'] for lugar in resp.json()['resultados']], ['ldb'])
+                chamada.assert_called_once()
+                requisicao = json.loads(chamada.call_args.args[0].data)
+                self.assertEqual(requisicao['textQuery'], 'Aeroporto Governador José Richa, Londrina - PR')
+
+    def test_places_hotel_identifica_cidade_e_vincula_ponto_sem_consulta_adicional(self):
+        import json
+        import os
+        from io import BytesIO
+        from urllib.parse import parse_qs, urlparse
+
+        self.client.force_login(self.user)
+        viagem = Viagem.objects.create(titulo='Hospedagem com mapa', criador=self.user, cidade_origem=self.c_recife)
+        dados = {'places': [{
+            'id': 'hotel-place-id', 'types': ['hotel', 'lodging'],
+            'displayName': {'text': 'Hotel de exemplo no Google'},
+            'formattedAddress': 'Endereço retornado pelo Google',
+            'addressComponents': [
+                {'types': ['locality'], 'longText': 'Recife'},
+                {'types': ['administrative_area_level_1'], 'shortText': 'PE'},
+                {'types': ['country'], 'longText': 'Brasil'},
+            ],
+        }]}
+        with patch.dict(os.environ, {'GOOGLE_PLACES_API_KEY': 'chave-de-teste'}), patch(
+            'lugares.services_places.urllib.request.urlopen', return_value=BytesIO(json.dumps(dados).encode()),
+        ) as chamada:
+            resp = self.client.get(reverse('api:lugares_buscar'), {
+                'q': 'Hotel de exemplo', 'tipo': 'lodging', 'cidade': self.c_recife.id,
+            })
+            self.assertEqual(resp.status_code, 200)
+            lugar = resp.json()['resultados'][0]
+            self.assertEqual(lugar['cidade_id'], self.c_recife.id)
+            self.assertEqual(lugar['endereco'], 'Endereço retornado pelo Google')
+            chamada.assert_called_once()
+            payload = json.loads(chamada.call_args.args[0].data)
+            self.assertEqual(payload['textQuery'], 'Hotel de exemplo, Recife - PE')
+            criacao = self.client.post(reverse('api:hospedagens_create', args=[viagem.id]), {
+                'cidade': lugar['cidade_id'], 'nome': 'Minha opção no Recife',
+                'valor_diaria': '160.00', 'google_place_id': lugar['id'],
+            }, content_type='application/json')
+            self.assertEqual(criacao.status_code, 201)
+            chamada.assert_called_once()
+        hotel = viagem.hospedagens.get()
+        self.assertEqual(hotel.endereco, '')
+        self.assertEqual(hotel.google_place_id, 'hotel-place-id')
+        params = parse_qs(urlparse(hotel.url_google_maps_externo).query)
+        self.assertEqual(params['query_place_id'], ['hotel-place-id'])
 
     def test_endpoint_clima_viagem_respeita_permissao(self):
         from unittest.mock import patch

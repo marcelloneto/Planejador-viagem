@@ -59,11 +59,19 @@ quando eles são editados.
 
 Habilite **Places API (New)** no projeto do Google Cloud e configure
 `GOOGLE_PLACES_API_KEY` no ambiente Django para ativar a busca por endereços,
-aeroportos e rodoviárias. A busca pode usar `GOOGLE_MAPS_API_KEY` se essa chave
-já tiver acesso ao Places API (New). O catálogo
-local de cidades e aeroportos com IATA funciona sem a chave. Ao selecionar um
-local, o app tenta identificar sua cidade no catálogo e guarda o identificador
-do ponto do Google Maps no trecho.
+aeroportos, rodoviárias e hospedagens. A busca pode usar `GOOGLE_MAPS_API_KEY`
+se essa chave já tiver acesso ao Places API (New).
+
+O seletor de cidades e aeroportos filtra o catálogo local por nome, estado
+ou código IATA, sem consultar o Google. Quando você solicita uma busca no Google
+Maps, o app usa uma chamada a **Text Search (New)** e tenta associar o resultado à
+cidade do catálogo. Para hotéis, o nome e o endereço do resultado aparecem na
+prévia do formulário, e o identificador do local fica vinculado à hospedagem.
+
+Como a busca solicita nome, endereço e componentes do endereço, ela usa o SKU
+**Text Search Pro**, com franquia de **5.000 chamadas por mês**, segundo a
+[tabela de preços do Google Maps Platform](https://developers.google.com/maps/billing-and-pricing/pricing#places-api-new).
+Selecionar um resultado usa os dados da própria busca, sem chamar Place Details.
 
 ## Comandos úteis
 

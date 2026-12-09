@@ -1,10 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Building2, ChevronDown, ChevronUp, ExternalLink, MapPin, Sparkles, Trash2 } from 'lucide-react';
 import { Modal } from '../Modal';
+import { BuscaPlaces, type LugarEncontrado } from '../BuscaPlaces';
+import { CidadeBusca } from '../CidadeBusca';
 import { ConflitosAgenda, conflitosDaResposta, type ConflitoAgenda } from './ConflitosAgenda';
 import { useLocalPrevisto } from './useLocalPrevisto';
 import { apiRequest } from '../../lib/api';
-import { extractSafeMapUrl, normalizeDecimalInput } from '../../lib/format';
+import { extractSafeMapUrl, normalizarBusca, normalizeDecimalInput, urlGooglePlace } from '../../lib/format';
 import type { Cidade, Hospedagem, RegimeAlimentacao, ViagemCompletaResponse } from '../../types';
 
 interface Props {
@@ -13,6 +15,7 @@ interface Props {
   viagemId: number;
   editando: Hospedagem | null;
   cidades: Cidade[];
+  onCidadeCriada: (cidade: Cidade) => void;
   onSaved: (resp: ViagemCompletaResponse) => void;
 }
 
@@ -22,11 +25,15 @@ export function HospedagemModal({
   viagemId,
   editando,
   cidades,
+  onCidadeCriada,
   onSaved,
 }: Props) {
   const [cidadeId, setCidadeId] = useState('');
   const [nome, setNome] = useState('');
   const [endereco, setEndereco] = useState('');
+  const [pontoGoogle, setPontoGoogle] = useState<{
+    id: string; nome?: string; endereco?: string; cidade_id?: number | null;
+  } | null>(null);
   const [dataCheckin, setDataCheckin] = useState('');
   const [valorDiaria, setValorDiaria] = useState('');
   const [qtdDiarias, setQtdDiarias] = useState('1');
@@ -67,6 +74,7 @@ export function HospedagemModal({
     setResultadoIa(null);
     setArquivoIa(null);
     setMostrarMapaPreview(true);
+    setPontoGoogle(editando?.google_place_id ? { id: editando.google_place_id, cidade_id: editando.cidade } : null);
 
     if (editando) {
       setCidadeId(String(editando.cidade));
@@ -128,13 +136,19 @@ export function HospedagemModal({
       const query = partes.join(', ');
 
       setLinkExternoMapa(
-        query ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query)}` : ''
+        pontoGoogle
+          ? urlGooglePlace(pontoGoogle.id, pontoGoogle.nome || query || 'Hospedagem')
+          : query ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(query)}` : ''
       );
 
       // 1. Prioriza link_mapa_embed manual válido
       if (linkMapa.trim()) {
         const segura = extractSafeMapUrl(linkMapa);
         setPreviewMapaUrl(segura);
+        return;
+      }
+      if (pontoGoogle) {
+        setPreviewMapaUrl(null);
         return;
       }
 
@@ -160,7 +174,22 @@ export function HospedagemModal({
     }, 500);
 
     return () => window.clearTimeout(timer);
-  }, [open, linkMapa, endereco, nome, cidadeId, cidades, editando]);
+  }, [open, linkMapa, endereco, nome, cidadeId, cidades, editando, pontoGoogle]);
+
+  const selecionarCidade = (id: string) => {
+    setCidadeId(id);
+    if (pontoGoogle?.cidade_id && id !== String(pontoGoogle.cidade_id)) setPontoGoogle(null);
+  };
+
+  const selecionarHotel = (lugar: LugarEncontrado, termoDigitado: string) => {
+    setPontoGoogle(lugar);
+    if (lugar.cidade_id) setCidadeId(String(lugar.cidade_id));
+    const cidadeEncontrada = cidades.find((cidade) => cidade.id === lugar.cidade_id);
+    const termo = normalizarBusca(termoDigitado);
+    if (!nome.trim() && !['hotel', 'hoteis', 'pousada', normalizarBusca(cidadeEncontrada?.nome ?? '')].includes(termo)) {
+      setNome(termoDigitado.slice(0, 150));
+    }
+  };
 
   const handleExtrairIA = async () => {
     if (!arquivoIa) {
@@ -255,6 +284,7 @@ export function HospedagemModal({
       cidade: Number(cidadeId),
       nome: nome.trim(),
       endereco: endereco.trim(),
+      google_place_id: pontoGoogle?.id ?? '',
       data_checkin: dataCheckin || null,
       valor_diaria: normalizeDecimalInput(valorDiaria) || '0.00',
       quantidade_diarias: Math.max(1, parseInt(qtdDiarias, 10) || 1),
@@ -373,30 +403,34 @@ export function HospedagemModal({
 
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-12">
           <div className="sm:col-span-4">
-            <label className="mb-1 block text-xs font-semibold text-slate-700">Cidade</label>
-            <select
-              required
-              value={cidadeId}
-              onChange={(e) => setCidadeId(e.target.value)}
-              className="w-full rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-sm"
-            >
-              <option value="">Selecione...</option>
-              {cidades.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.nome} - {c.estado}
-                </option>
-              ))}
-            </select>
+            <CidadeBusca label="Cidade da hospedagem" cidades={cidades} valor={cidadeId}
+              onSelecionar={selecionarCidade} onCidadeCriada={onCidadeCriada} />
+            <BuscaPlaces label="cidade" exigirCidade onSelecionar={(lugar) => selecionarCidade(String(lugar.cidade_id))} />
           </div>
           <div className="sm:col-span-8">
-            <label className="mb-1 block text-xs font-semibold text-slate-700">Nome do Hotel / Acomodação</label>
+            <label htmlFor="nome-hospedagem" className="mb-1 block text-xs font-semibold text-slate-700">Nome do hotel ou acomodação</label>
             <input
+              id="nome-hospedagem"
               type="text"
               required
+              maxLength={150}
               value={nome}
               onChange={(e) => setNome(e.target.value)}
               className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
             />
+            <BuscaPlaces label="hotel" tipo="lodging" cidadeId={cidadeId} consultaInicial={nome}
+              localSelecionado={pontoGoogle ? pontoGoogle.nome || 'Hotel vinculado ao Google Maps' : undefined}
+              onSelecionar={selecionarHotel} onRemover={() => setPontoGoogle(null)} />
+            {pontoGoogle?.endereco && <p className="mt-1 text-xs text-slate-600">{pontoGoogle.endereco}</p>}
+            {pontoGoogle?.cidade_id === null && (
+              <p role="status" className="mt-1 text-xs text-amber-800">Confirme a cidade da hospedagem no catálogo.</p>
+            )}
+            {pontoGoogle && linkExternoMapa && (
+              <a href={linkExternoMapa} target="_blank" rel="noopener noreferrer"
+                className="mt-1 inline-flex items-center gap-1 text-xs font-semibold text-indigo-600 hover:underline">
+                <ExternalLink className="h-3 w-3" aria-hidden="true" /> Abrir no Google Maps
+              </a>
+            )}
           </div>
         </div>
 

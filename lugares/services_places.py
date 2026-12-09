@@ -1,14 +1,21 @@
 import json
 import logging
 import os
+import re
 import urllib.error
 import urllib.request
 from django.db.models import Q
 
-from .models import Cidade
+from .models import Aeroporto, Cidade
 
 logger = logging.getLogger(__name__)
-TIPOS_TERMINAL = {'airport', 'bus_station'}
+TIPOS_BUSCA = {
+    'airport': ('aeroporto', {'airport', 'international_airport', 'airstrip'}),
+    'bus_station': ('rodoviária', {'bus_station', 'transit_station', 'transit_depot'}),
+    'lodging': (
+        'hotel', {'lodging', 'hotel', 'motel', 'hostel', 'resort_hotel', 'guest_house', 'bed_and_breakfast'},
+    ),
+}
 
 
 def _cidade_place(componentes):
@@ -33,20 +40,53 @@ def _cidade_place(componentes):
     return None, ', '.join(filter(None, [next(filter(None, candidatos), None), estado.get('shortText')]))
 
 
-def buscar_places(consulta, tipo=''):
+def _preparar_consulta(consulta, tipo, cidade):
+    if not tipo:
+        return f'{consulta}, {cidade}' if cidade and cidade.nome.casefold() not in consulta.casefold() else consulta
+
+    if tipo == 'airport':
+        aeroporto = Aeroporto.objects.select_related('cidade').filter(codigo_iata__iexact=consulta).first()
+        if aeroporto:
+            return f'{aeroporto.nome}, {aeroporto.cidade}'
+
+    cidades_pelo_nome = list(Cidade.objects.filter(nome__iexact=consulta)[:2])
+    cidade_consultada = cidades_pelo_nome[0] if len(cidades_pelo_nome) == 1 else None
+    if tipo == 'airport' and cidade_consultada:
+        aeroportos = list(cidade_consultada.aeroportos.all()[:2])
+        if len(aeroportos) == 1:
+            return f'{aeroportos[0].nome}, {cidade_consultada}'
+
+    categoria = TIPOS_BUSCA[tipo][0]
+    referencia = cidade_consultada or cidade
+    if cidade_consultada:
+        return f'{categoria} em {cidade_consultada}'
+    if tipo != 'lodging' and not re.search(rf'\b{categoria}', consulta, re.IGNORECASE):
+        consulta = f'{categoria} {consulta}'
+    if referencia and referencia.nome.casefold() not in consulta.casefold():
+        consulta = f'{consulta}, {referencia}'
+    return consulta
+
+
+def buscar_places(consulta, tipo='', cidade=None):
     chave = os.getenv('GOOGLE_PLACES_API_KEY', '').strip() or os.getenv('GOOGLE_MAPS_API_KEY', '').strip()
     if not chave:
         raise ValueError('A busca do Google Maps ainda não está configurada. Use o catálogo de cidades e aeroportos.')
-    dados = {'textQuery': consulta, 'languageCode': 'pt-BR', 'regionCode': 'BR', 'pageSize': 6}
-    if tipo in TIPOS_TERMINAL:
-        dados.update(includedType=tipo, strictTypeFiltering=True)
+    dados = {
+        'textQuery': _preparar_consulta(consulta, tipo, cidade),
+        'languageCode': 'pt-BR', 'regionCode': 'BR', 'pageSize': 6,
+    }
+    if tipo:
+        dados['includedType'] = tipo
     req = urllib.request.Request(
         'https://places.googleapis.com/v1/places:searchText',
         data=json.dumps(dados).encode('utf-8'),
         headers={
             'Content-Type': 'application/json',
             'X-Goog-Api-Key': chave,
-            'X-Goog-FieldMask': 'places.id,places.displayName,places.formattedAddress,places.addressComponents,places.attributions',
+            'X-Goog-FieldMask': (
+                'places.id,places.displayName,places.formattedAddress,places.addressComponents,'
+                'places.attributions,places.types'
+            ),
         },
     )
     try:
@@ -59,6 +99,8 @@ def buscar_places(consulta, tipo=''):
     resultados = []
     for place in places:
         if not place.get('id'):
+            continue
+        if tipo and not TIPOS_BUSCA[tipo][1].intersection(place.get('types', [])):
             continue
         cidade_id, cidade_nome = _cidade_place(place.get('addressComponents', []))
         resultados.append({

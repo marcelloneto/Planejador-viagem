@@ -10,20 +10,12 @@
 </div>
 
 <!-- Barra Superior Fixa (Resumo Vivo) -->
-<div class="card shadow-sm mb-3 sticky-top" style="top: 10px; z-index: 1020;">
+<div class="card shadow-sm mb-3 sticky-lg-top" style="top: 10px; z-index: 1020;">
     <div class="card-body py-2">
         <div class="row align-items-center text-center text-md-start g-2">
-            <div class="col-md-2">
+            <div class="col-md-4">
                 <h5 class="mb-0 fw-bold text-truncate" title="{{ viagem.titulo }}">{{ viagem.titulo }}</h5>
                 <small class="text-muted">{{ viagem.qtd_viajantes }} viajante(s)</small>
-            </div>
-            <div class="col-6 col-md-2">
-                <small class="text-muted d-block">Custo Total</small>
-                <strong class="text-success fs-5" id="resumo-total">R$ {{ simulacao.resumo.custo_total_geral|floatformat:2 }}</strong>
-            </div>
-            <div class="col-6 col-md-2">
-                <small class="text-muted d-block">Por Pessoa</small>
-                <strong class="text-primary fs-6" id="resumo-pessoa">R$ {{ simulacao.resumo.custo_por_pessoa|floatformat:2 }}</strong>
             </div>
             <div class="col-6 col-md-2">
                 <small class="text-muted d-block">Tempo Útil / Trânsito</small>
@@ -35,7 +27,7 @@
                 <strong class="text-dark fs-6" id="resumo-km-total">{{ simulacao.resumo.km_total_geral }} km</strong>
                 <small class="text-muted d-block" style="font-size: 0.72rem;" id="resumo-km-carro">({{ simulacao.resumo.km_carro }} km carro)</small>
             </div>
-            <div class="col-12 col-md-2 text-md-end mt-2 mt-md-0">
+            <div class="col-12 col-md-4 text-md-end mt-2 mt-md-0">
                 <button class="btn btn-outline-success btn-sm" data-bs-toggle="modal" data-bs-target="#modalImportarJson" title="Importar em lote via JSON">
                     <i class="bi bi-filetype-json"></i> JSON
                 </button>
@@ -45,6 +37,44 @@
                 <a href="/admin/viagens/" class="btn btn-outline-dark btn-sm" title="Gerenciar no Admin">
                     <i class="bi bi-gear"></i>
                 </a>
+            </div>
+        </div>
+        <div class="row row-cols-2 row-cols-sm-3 row-cols-lg-auto g-2 mt-2 border-top" role="group" aria-label="Resumo do orçamento">
+            <div class="col flex-lg-fill">
+                <dl class="h-100 mb-0 rounded-2 bg-success-subtle text-success-emphasis px-2 py-1">
+                    <dt class="small fw-medium">Custo total</dt>
+                    <dd class="mb-0 fw-bold" id="resumo-total">R$ {{ simulacao.resumo.custo_total_geral|floatformat:2 }}</dd>
+                </dl>
+            </div>
+            <div class="col flex-lg-fill">
+                <dl class="h-100 mb-0 rounded-2 bg-primary-subtle text-primary-emphasis px-2 py-1">
+                    <dt class="small fw-medium">Por pessoa</dt>
+                    <dd class="mb-0 fw-bold" id="resumo-pessoa">R$ {{ simulacao.resumo.custo_por_pessoa|floatformat:2 }}</dd>
+                </dl>
+            </div>
+            <div class="col flex-lg-fill">
+                <dl class="h-100 mb-0 rounded-2 bg-info-subtle text-info-emphasis px-2 py-1">
+                    <dt class="small fw-medium"><i class="bi bi-signpost-2 me-1" aria-hidden="true"></i>Trajetos</dt>
+                    <dd class="mb-0 fw-bold" id="resumo-trajetos">R$ {{ simulacao.resumo.custo_deslocamentos|floatformat:2 }}</dd>
+                </dl>
+            </div>
+            <div class="col flex-lg-fill">
+                <dl class="h-100 mb-0 rounded-2 bg-warning-subtle text-warning-emphasis px-2 py-1">
+                    <dt class="small fw-medium"><i class="bi bi-building me-1" aria-hidden="true"></i>Hospedagem</dt>
+                    <dd class="mb-0 fw-bold" id="resumo-hospedagem">R$ {{ simulacao.resumo.custo_hospedagens|floatformat:2 }}</dd>
+                </dl>
+            </div>
+            <div class="col flex-lg-fill">
+                <dl class="h-100 mb-0 rounded-2 bg-danger-subtle text-danger-emphasis px-2 py-1">
+                    <dt class="small fw-medium"><i class="bi bi-camera me-1" aria-hidden="true"></i>Passeios</dt>
+                    <dd class="mb-0 fw-bold" id="resumo-passeios">R$ {{ simulacao.resumo.custo_passeios|floatformat:2 }}</dd>
+                </dl>
+            </div>
+            <div id="resumo-outros-card" class="col flex-lg-fill d-none">
+                <dl class="h-100 mb-0 rounded-2 bg-secondary-subtle text-secondary-emphasis px-2 py-1">
+                    <dt class="small fw-medium"><i class="bi bi-receipt me-1" aria-hidden="true"></i>Outros</dt>
+                    <dd class="mb-0 fw-bold" id="resumo-outros"></dd>
+                </dl>
             </div>
         </div>
     </div>

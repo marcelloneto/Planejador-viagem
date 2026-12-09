@@ -55,6 +55,17 @@ export function normalizeDecimalInput(val: string): string {
   return trimmed;
 }
 
+export function normalizarBusca(texto: string): string {
+  return texto.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+}
+
+export function somarMinutosHorarioLocal(valor: string, minutos: number): string {
+  if (!valor) return '';
+  const instante = Date.parse(`${valor}Z`);
+  if (!Number.isFinite(instante)) return '';
+  return new Date(instante + Math.round(minutos) * 60_000).toISOString().slice(0, 16);
+}
+
 export function urlGooglePlace(placeId: string, cidade: string): string {
   const parametros = new URLSearchParams({ api: '1', query: cidade, query_place_id: placeId });
   return `https://www.google.com/maps/search/?${parametros}`;

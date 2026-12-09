@@ -114,12 +114,15 @@ def gerar_url_google_maps_externo(
     endereco: str | None,
     cidade_nome: str = "",
     cidade_estado: str = "",
+    place_id: str = "",
 ) -> str:
     query = _montar_query_mapa(nome, endereco, cidade_nome, cidade_estado)
     if not query:
         return ""
-    params = urlencode({"api": "1", "query": query})
-    return f"https://www.google.com/maps/search/?{params}"
+    params = {"api": "1", "query": query}
+    if place_id:
+        params["query_place_id"] = place_id
+    return f"https://www.google.com/maps/search/?{urlencode(params)}"
 
 
 class Viagem(models.Model):
@@ -396,6 +399,7 @@ class Hospedagem(models.Model):
     endereco = models.CharField(max_length=255, blank=True)
     link_reserva = models.URLField(max_length=500, blank=True)
     link_mapa_embed = models.TextField(blank=True)
+    google_place_id = models.CharField(max_length=512, blank=True)
 
     # Inventário Flexível (desvinculado de datas fixas)
     valor_diaria = models.DecimalField(max_digits=10, decimal_places=2)
@@ -485,7 +489,9 @@ class Hospedagem(models.Model):
     def url_google_maps_externo(self) -> str:
         cidade_nome = self.cidade.nome if self.cidade_id else ""
         cidade_estado = self.cidade.estado if self.cidade_id else ""
-        return gerar_url_google_maps_externo(self.nome, self.endereco, cidade_nome, cidade_estado)
+        return gerar_url_google_maps_externo(
+            self.nome, self.endereco, cidade_nome, cidade_estado, place_id=self.google_place_id,
+        )
 
     @property
     def pontuacao_alimentacao(self) -> float:
