@@ -109,7 +109,9 @@ function configurarRecalculoRota(formEl, { btnEl, statusEl }) {
             return;
         }
 
-        if (origemEl.value === destinoEl.value) {
+        const origemPonto = origemEl.value === formEl.dataset.origemCidade ? formEl.dataset.origemPlace : "";
+        const destinoPonto = destinoEl.value === formEl.dataset.destinoCidade ? formEl.dataset.destinoPlace : "";
+        if (origemEl.value === destinoEl.value && !origemPonto && !destinoPonto) {
             if (statusEl) {
                 statusEl.textContent = "Origem e destino são iguais.";
             }
@@ -125,6 +127,8 @@ function configurarRecalculoRota(formEl, { btnEl, statusEl }) {
                 destino_id: destinoEl.value,
                 forcar: forcar ? "1" : "0",
             });
+            if (origemPonto) params.set("origem_place_id", origemPonto);
+            if (destinoPonto) params.set("destino_place_id", destinoPonto);
             const resp = await fetch(`${urlBase}?${params.toString()}`);
             const data = await resp.json();
 

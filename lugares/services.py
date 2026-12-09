@@ -13,6 +13,10 @@ from .models import RotaRodoviaria
 logger = logging.getLogger(__name__)
 
 
+class RotaComPontoIndisponivel(Exception):
+    pass
+
+
 def _obter_user_agent() -> str:
     return (
         os.getenv('NOMINATIM_USER_AGENT')
@@ -73,12 +77,97 @@ def calcular_distancia_osrm(origem, destino) -> tuple[Decimal, Decimal, str]:
     return dist_km, dur_h, 'Estimativa Haversine'
 
 
-def obter_ou_calcular_rota(origem, destino, forcar_recalculo: bool = False) -> dict:
+def _waypoint(cidade, place_id=''):
+    if place_id:
+        return {'placeId': place_id}
+    if cidade.latitude is not None and cidade.longitude is not None:
+        return {'location': {'latLng': {
+            'latitude': float(cidade.latitude),
+            'longitude': float(cidade.longitude),
+        }}}
+    return {'address': f'{cidade.nome}, {cidade.estado}, {cidade.pais}'}
+
+
+def _consultar_google_routes(api_key, origem, destino):
+    payload = {
+        'origin': origem,
+        'destination': destino,
+        'travelMode': 'DRIVE',
+        'routingPreference': 'TRAFFIC_UNAWARE',
+        'extraComputations': ['TOLLS'],
+        'units': 'METRIC',
+    }
+    req = urllib.request.Request(
+        'https://routes.googleapis.com/directions/v2:computeRoutes',
+        data=json.dumps(payload).encode('utf-8'),
+        headers={
+            'Content-Type': 'application/json',
+            'X-Goog-Api-Key': api_key,
+            'X-Goog-FieldMask': 'routes.distanceMeters,routes.duration,routes.travelAdvisory.tollInfo',
+        },
+        method='POST',
+    )
+    with urllib.request.urlopen(req, timeout=8) as resp:
+        dados = json.loads(resp.read().decode('utf-8'))
+    if not dados.get('routes'):
+        return None
+
+    rota = dados['routes'][0]
+    toll_info = rota.get('travelAdvisory', {}).get('tollInfo')
+    precos_brl = [preco for preco in (toll_info or {}).get('estimatedPrice', []) if preco.get('currencyCode') == 'BRL']
+    pedagios = sum((
+        round(Decimal(str(preco.get('units', 0))) + Decimal(str(preco.get('nanos', 0))) / 1_000_000_000, 2)
+        for preco in precos_brl
+    ), Decimal('0.00'))
+    return {
+        'distancia_km': Decimal(str(round(rota.get('distanceMeters', 0) / 1000.0, 1))),
+        'duracao_horas': Decimal(str(round(float(rota.get('duration', '0s').removesuffix('s')) / 3600.0, 2))),
+        'valor_pedagios': pedagios,
+        'pedagios_disponiveis': toll_info is None or bool(precos_brl),
+    }
+
+
+def _calcular_rota_com_ponto(api_key, origem, destino, origem_place_id, destino_place_id):
+    if origem_place_id and origem_place_id == destino_place_id:
+        return {
+            'distancia_km': Decimal('0.0'), 'duracao_horas': Decimal('0.00'),
+            'valor_pedagios': Decimal('0.00'), 'fonte': 'Mesmo ponto',
+            'do_cache': False, 'pedagios_disponiveis': True,
+            'aviso': 'Saída e chegada estão no mesmo ponto.',
+        }
+    if not api_key:
+        raise RotaComPontoIndisponivel(
+            'Configure a Google Routes API para calcular pelos pontos selecionados ou informe a distância manualmente.'
+        )
+    try:
+        rota = _consultar_google_routes(api_key, _waypoint(origem, origem_place_id), _waypoint(destino, destino_place_id))
+    except (OSError, TypeError, ValueError) as exc:
+        logger.warning('Falha na Google Routes API para rota com ponto selecionado (%s)', getattr(exc, 'code', type(exc).__name__))
+        raise RotaComPontoIndisponivel(
+            'A Google Routes API não conseguiu calcular pelos pontos selecionados. Tente novamente ou informe a distância manualmente.'
+        ) from exc
+    if rota is None:
+        raise RotaComPontoIndisponivel('O Google não encontrou uma rota de carro entre essas referências.')
+    return {
+        **rota,
+        'fonte': 'Google Routes API · pontos selecionados',
+        'do_cache': False,
+        'aviso': None if rota['pedagios_disponiveis'] else 'O Google encontrou pedágios na rota, mas não informou o valor.',
+    }
+
+
+def obter_ou_calcular_rota(origem, destino, forcar_recalculo: bool = False, *,
+                         origem_place_id='', destino_place_id='') -> dict:
     """
     1. Busca primeiro no banco de dados (RotaRodoviaria).
     2. Se não existir (ou forcar_recalculo=True), consulta Google Routes API / OSRM e salva no banco.
     3. Em caso de fallback (OSRM/Haversine), preserva pedágios já salvos no cache e informa aviso claro.
     """
+    api_key = os.getenv('GOOGLE_MAPS_ROUTE_API', '').strip() or os.getenv('GOOGLE_MAPS_API_KEY', '').strip()
+    # O cache abaixo representa somente trajetos entre as referências das cidades.
+    if origem_place_id or destino_place_id:
+        return _calcular_rota_com_ponto(api_key, origem, destino, origem_place_id, destino_place_id)
+
     if origem.id == destino.id:
         return {
             'distancia_km': Decimal('0.0'),
@@ -122,10 +211,6 @@ def obter_ou_calcular_rota(origem, destino, forcar_recalculo: bool = False) -> d
             destino.latitude, destino.longitude = lat, lon
             destino.save(update_fields=['latitude', 'longitude'])
 
-    api_key = (
-        os.getenv('GOOGLE_MAPS_ROUTE_API', '').strip()
-        or os.getenv('GOOGLE_MAPS_API_KEY', '').strip()
-    )
     dist_km = Decimal('0.0')
     dur_h = Decimal('0.00')
     pedagio = Decimal('0.00')
@@ -136,59 +221,15 @@ def obter_ou_calcular_rota(origem, destino, forcar_recalculo: bool = False) -> d
     erro_google: str | None = None
 
     if api_key and origem.latitude and origem.longitude and destino.latitude and destino.longitude:
-        url = "https://routes.googleapis.com/directions/v2:computeRoutes"
-        payload = {
-            "origin": {
-                "location": {
-                    "latLng": {
-                        "latitude": float(origem.latitude),
-                        "longitude": float(origem.longitude)
-                    }
-                }
-            },
-            "destination": {
-                "location": {
-                    "latLng": {
-                        "latitude": float(destino.latitude),
-                        "longitude": float(destino.longitude)
-                    }
-                }
-            },
-            "travelMode": "DRIVE",
-            "routingPreference": "TRAFFIC_UNAWARE",
-            "extraComputations": ["TOLLS"],
-            "units": "METRIC"
-        }
-        headers = {
-            "Content-Type": "application/json",
-            "X-Goog-Api-Key": api_key,
-            "X-Goog-FieldMask": "routes.distanceMeters,routes.duration,routes.travelAdvisory.tollInfo"
-        }
         try:
-            req = urllib.request.Request(
-                url,
-                data=json.dumps(payload).encode('utf-8'),
-                headers=headers,
-                method='POST'
-            )
-            with urllib.request.urlopen(req, timeout=8) as resp:
-                dados = json.loads(resp.read().decode('utf-8'))
-                if dados.get('routes'):
-                    rota = dados['routes'][0]
-                    dist_km = Decimal(str(round(rota.get('distanceMeters', 0) / 1000.0, 1)))
-                    dur_seg = int(rota.get('duration', '0s').replace('s', ''))
-                    dur_h = Decimal(str(round(dur_seg / 3600.0, 2)))
-
-                    toll_info = rota.get('travelAdvisory', {}).get('tollInfo', {})
-                    for preco in toll_info.get('estimatedPrice', []):
-                        if preco.get('currencyCode') == 'BRL':
-                            unidades = Decimal(str(preco.get('units', 0)))
-                            nanos = Decimal(str(preco.get('nanos', 0))) / Decimal('1000000000')
-                            pedagio += round(unidades + nanos, 2)
-
-                    fonte = 'Google Routes API'
-                    calculou_google = True
-                    pedagios_disponiveis = True
+            rota = _consultar_google_routes(api_key, _waypoint(origem), _waypoint(destino))
+            if rota is not None:
+                dist_km = rota['distancia_km']
+                dur_h = rota['duracao_horas']
+                pedagio = rota['valor_pedagios']
+                fonte = 'Google Routes API'
+                calculou_google = True
+                pedagios_disponiveis = rota['pedagios_disponiveis']
         except urllib.error.HTTPError as e:
             detalhe_erro = e.read().decode('utf-8', errors='ignore')
             logger.warning("Erro HTTP %s na Google Routes API (%s -> %s): %s", e.code, origem, destino, detalhe_erro)

@@ -21,12 +21,12 @@ from rest_framework import status
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
-from rest_framework.exceptions import ValidationError
+from rest_framework.exceptions import APIException, ValidationError
 from rest_framework.throttling import UserRateThrottle
 
 from core.models import Veiculo
 from lugares.models import Aeroporto, Cidade, RotaRodoviaria
-from lugares.services import obter_ou_calcular_rota
+from lugares.services import RotaComPontoIndisponivel, obter_ou_calcular_rota
 from lugares.services_clima import obter_clima_viagem
 from lugares.services_places import TIPOS_AUTOCOMPLETE, TIPOS_BUSCA, buscar_places, sugerir_places
 from simulador.planejamento import (
@@ -403,7 +403,11 @@ class RotaCalcularView(APIView):
         origem_id = request.GET.get('origem_id')
         destino_id = request.GET.get('destino_id')
         forcar = request.GET.get('forcar') == '1'
+        origem_ponto = request.GET.get('origem_place_id', '').strip()
+        destino_ponto = request.GET.get('destino_place_id', '').strip()
 
+        if len(origem_ponto) > 512 or len(destino_ponto) > 512:
+            return Response({'ok': False, 'erro': 'Identificador de ponto inválido.'}, status=400)
         if not origem_id or not destino_id:
             return Response({'ok': False, 'erro': 'Origem e destino são obrigatórios.'}, status=400)
         try:
@@ -412,7 +416,13 @@ class RotaCalcularView(APIView):
         except (TypeError, ValueError):
             return Response({'ok': False, 'erro': 'IDs de cidade inválidos.'}, status=400)
 
-        resultado = obter_ou_calcular_rota(origem, destino, forcar_recalculo=forcar)
+        try:
+            resultado = obter_ou_calcular_rota(
+                origem, destino, forcar_recalculo=forcar,
+                origem_place_id=origem_ponto, destino_place_id=destino_ponto,
+            )
+        except RotaComPontoIndisponivel as exc:
+            return Response({'ok': False, 'erro': str(exc)}, status=status.HTTP_502_BAD_GATEWAY)
         return Response({
             'ok': True,
             'distancia_km': float(resultado['distancia_km']),
@@ -561,6 +571,23 @@ def _descricao_cenario(item):
     return f"{dados['titulo']} · {dados['inicio']} a {dados['fim']}"
 
 
+class CalculoRotaIndisponivel(APIException):
+    status_code = status.HTTP_502_BAD_GATEWAY
+
+
+def _preencher_distancia_rodoviaria(trecho):
+    try:
+        rota = obter_ou_calcular_rota(
+            trecho.origem_cidade, trecho.destino_cidade,
+            origem_place_id=trecho.origem_place_id, destino_place_id=trecho.destino_place_id,
+        )
+    except RotaComPontoIndisponivel as exc:
+        raise CalculoRotaIndisponivel(str(exc)) from exc
+    trecho.distancia_km = rota['distancia_km']
+    if not trecho.valor_pedagios or trecho.valor_pedagios <= 0:
+        trecho.valor_pedagios = rota['valor_pedagios']
+
+
 class ViagemDeslocamentoCreateView(APIView):
     @transaction.atomic
     def post(self, request, viagem_id):
@@ -576,14 +603,10 @@ class ViagemDeslocamentoCreateView(APIView):
         conflito = _validar_agenda(obj, request.data)
         if conflito is not None:
             return conflito
-        obj.save()
         if obj.meio_transporte in [Deslocamento.MeioTransporte.CARRO_PROPRIO, Deslocamento.MeioTransporte.CARRO_ALUGADO]:
             if not obj.distancia_km or obj.distancia_km <= 0:
-                rota = obter_ou_calcular_rota(obj.origem_cidade, obj.destino_cidade)
-                obj.distancia_km = rota['distancia_km']
-                if not obj.valor_pedagios or obj.valor_pedagios <= 0:
-                    obj.valor_pedagios = rota['valor_pedagios']
-                obj.save(update_fields=['distancia_km', 'valor_pedagios'])
+                _preencher_distancia_rodoviaria(obj)
+        obj.save()
 
         return Response(_montar_payload_viagem_completa(viagem), status=status.HTTP_201_CREATED)
 
@@ -604,15 +627,10 @@ class ViagemDeslocamentoDetailView(APIView):
         conflito = _validar_agenda(obj, request.data)
         if conflito is not None:
             return conflito
-        obj.save()
         if obj.meio_transporte in [Deslocamento.MeioTransporte.CARRO_PROPRIO, Deslocamento.MeioTransporte.CARRO_ALUGADO]:
             if not obj.distancia_km or obj.distancia_km <= 0:
-                rota = obter_ou_calcular_rota(obj.origem_cidade, obj.destino_cidade)
-                obj.distancia_km = rota['distancia_km']
-                if not obj.valor_pedagios or obj.valor_pedagios <= 0:
-                    obj.valor_pedagios = rota['valor_pedagios']
-                obj.save(update_fields=['distancia_km', 'valor_pedagios'])
-            else:
+                _preencher_distancia_rodoviaria(obj)
+            elif not (obj.origem_place_id or obj.destino_place_id):
                 RotaRodoviaria.objects.update_or_create(
                     origem=obj.origem_cidade,
                     destino=obj.destino_cidade,
@@ -622,6 +640,7 @@ class ViagemDeslocamentoDetailView(APIView):
                         'fonte_calculo': 'Confirmado/Editado',
                     },
                 )
+        obj.save()
 
         return Response(_montar_payload_viagem_completa(viagem))
 

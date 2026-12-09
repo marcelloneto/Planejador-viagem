@@ -69,6 +69,7 @@ export type CategoriaLink =
 export interface ViagemResumoLista {
   cidade_origem: number | null;
   cidade_origem_nome: string | null;
+  origem_place_id: string;
   id: number;
   titulo: string;
   descricao: string;

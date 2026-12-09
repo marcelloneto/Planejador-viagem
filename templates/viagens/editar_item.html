@@ -29,7 +29,11 @@
                 </div>
                 {% endif %}
 
-                <form method="post" id="form-editar-item">
+                <form method="post" id="form-editar-item"
+                      {% if deslocamento %}data-origem-cidade="{{ deslocamento.origem_cidade_id }}"
+                      data-destino-cidade="{{ deslocamento.destino_cidade_id }}"
+                      data-origem-place="{{ deslocamento.origem_place_id }}"
+                      data-destino-place="{{ deslocamento.destino_place_id }}"{% endif %}>
                     {% csrf_token %}
                     {% if tipo_item == 'deslocamento' %}
                     <div class="border rounded p-2 mb-3 bg-light">

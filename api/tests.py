@@ -117,6 +117,104 @@ class ApiRestTests(TestCase):
         self.assertEqual(r_mesma.status_code, 200)
         self.assertEqual(r_mesma.json()["aviso"], "Origem e destino são a mesma cidade.")
 
+    def test_configuracoes_guardam_ponto_de_partida_e_limpam_ao_trocar_cidade(self):
+        self.client.force_login(self.user)
+        viagem = Viagem.objects.create(titulo='Partida', criador=self.user, cidade_origem=self.c_londrina)
+        url = reverse('api:viagens_detail', args=[viagem.id])
+        resultado = self.client.patch(url, {'origem_place_id': 'partida-ponto'}, content_type='application/json')
+        self.assertEqual(resultado.status_code, 200)
+        self.assertEqual(resultado.json()['viagem']['origem_place_id'], 'partida-ponto')
+        self.assertEqual(self.client.get(url).json()['viagem']['origem_place_id'], 'partida-ponto')
+        resultado = self.client.patch(url, {'cidade_origem': self.c_recife.id}, content_type='application/json')
+        self.assertEqual(resultado.status_code, 200)
+        self.assertEqual(resultado.json()['viagem']['origem_place_id'], '')
+
+    def test_rota_dentro_da_cidade_usa_pontos_e_preserva_cache_da_cidade(self):
+        import json
+        from io import BytesIO
+
+        self.client.force_login(self.user)
+        url = reverse('api:rotas_calcular')
+        orcamento_cidade = RotaRodoviaria.objects.create(
+            origem=self.c_londrina, destino=self.c_recife, distancia_km=Decimal('900.0'),
+        )
+        with patch.dict('os.environ', {'GOOGLE_MAPS_ROUTE_API': 'chave-teste'}), patch(
+            'lugares.services.urllib.request.urlopen',
+            side_effect=lambda *_args, **_kwargs: BytesIO(b'{"routes":[{"distanceMeters":18700,"duration":"3000s"}]}'),
+        ) as chamada:
+            mesma_cidade = self.client.get(url, {
+                'origem_id': self.c_londrina.id, 'destino_id': self.c_londrina.id,
+                'origem_place_id': 'zona-oeste', 'destino_place_id': 'zona-leste',
+            })
+            rota_mista = self.client.get(url, {
+                'origem_id': self.c_londrina.id, 'destino_id': self.c_recife.id, 'origem_place_id': 'zona-oeste',
+            })
+        self.assertEqual(mesma_cidade.status_code, 200)
+        self.assertEqual(mesma_cidade.json()['distancia_km'], 18.7)
+        self.assertEqual(rota_mista.json()['distancia_km'], 18.7)
+        primeira, segunda = (json.loads(call.args[0].data) for call in chamada.call_args_list)
+        self.assertEqual(primeira['origin'], {'placeId': 'zona-oeste'})
+        self.assertEqual(primeira['destination'], {'placeId': 'zona-leste'})
+        self.assertEqual(segunda['destination'], {'address': 'Recife, PE, Brasil'})
+        orcamento_cidade.refresh_from_db()
+        self.assertEqual(orcamento_cidade.distancia_km, Decimal('900.0'))
+        self.assertEqual(RotaRodoviaria.objects.count(), 1)
+
+    def test_salvar_trecho_com_novo_ponto_recalcula_distancia(self):
+        import json
+        from io import BytesIO
+
+        self.client.force_login(self.user)
+        viagem = Viagem.objects.create(titulo='Pontos da rota', criador=self.user, cidade_origem=self.c_londrina)
+        dados = {
+            'origem_cidade': self.c_londrina.id, 'destino_cidade': self.c_londrina.id,
+            'data_hora_saida': '2027-04-14T08:00', 'data_hora_chegada': '2027-04-14T12:00',
+            'meio_transporte': 'CARRO_PROPRIO', 'origem_place_id': 'saida', 'destino_place_id': 'chegada',
+        }
+        with patch.dict('os.environ', {'GOOGLE_MAPS_ROUTE_API': 'chave-teste'}), patch(
+            'lugares.services.urllib.request.urlopen',
+            side_effect=[
+                BytesIO(b'{"routes":[{"distanceMeters":25000,"duration":"3000s"}]}'),
+                BytesIO(b'{"routes":[{"distanceMeters":41000,"duration":"4000s"}]}'),
+            ],
+        ) as chamada:
+            criacao = self.client.post(reverse('api:deslocamentos_create', args=[viagem.id]), dados, content_type='application/json')
+            self.assertEqual(criacao.status_code, 201)
+            trecho = viagem.deslocamentos.get()
+            self.assertEqual(trecho.distancia_km, Decimal('25.0'))
+            alteracao = self.client.patch(reverse('api:deslocamentos_detail', args=[viagem.id, trecho.id]), {
+                'origem_place_id': 'saida-alterada',
+            }, content_type='application/json')
+        self.assertEqual(alteracao.status_code, 200)
+        trecho.refresh_from_db()
+        self.assertEqual(trecho.distancia_km, Decimal('41.0'))
+        self.assertEqual(json.loads(chamada.call_args.args[0].data)['origin'], {'placeId': 'saida-alterada'})
+        self.assertFalse(RotaRodoviaria.objects.exists())
+
+    def test_falha_da_rota_com_ponto_preserva_trecho_ativo(self):
+        self.client.force_login(self.user)
+        viagem = Viagem.objects.create(titulo='Rota em revisão', criador=self.user, cidade_origem=self.c_londrina)
+        antigo = Deslocamento.objects.create(
+            viagem=viagem, origem_cidade=self.c_londrina, destino_cidade=self.c_recife,
+            data_hora_saida=make_aware(datetime(2027, 4, 14, 8)),
+            data_hora_chegada=make_aware(datetime(2027, 4, 14, 12)), selecionado=True,
+        )
+        dados = {
+            'origem_cidade': self.c_londrina.id, 'destino_cidade': self.c_recife.id,
+            'data_hora_saida': '2027-04-14T09:00', 'data_hora_chegada': '2027-04-14T13:00',
+            'meio_transporte': 'CARRO_PROPRIO', 'origem_place_id': 'saida',
+            'substituir_conflitos': [antigo.id],
+        }
+        with patch.dict('os.environ', {'GOOGLE_MAPS_ROUTE_API': 'chave-teste'}), patch(
+            'lugares.services.urllib.request.urlopen', side_effect=TimeoutError('tempo esgotado'),
+        ) as chamada:
+            resp = self.client.post(reverse('api:deslocamentos_create', args=[viagem.id]), dados, content_type='application/json')
+        self.assertEqual(resp.status_code, 502)
+        chamada.assert_called_once()
+        antigo.refresh_from_db()
+        self.assertTrue(antigo.selecionado)
+        self.assertEqual(viagem.deslocamentos.count(), 1)
+
     def test_fluxo_completo_viagem_itens_toggle_e_importacao(self):
         self.client.login(username="react_user", password="Password123!")
 

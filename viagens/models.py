@@ -139,6 +139,7 @@ class Viagem(models.Model):
         Cidade, on_delete=models.PROTECT, null=True, blank=True,
         related_name='viagens_com_origem', verbose_name='Cidade de origem',
     )
+    origem_place_id = models.CharField(max_length=512, blank=True, verbose_name='Ponto de partida no Google Maps')
     qtd_viajantes = models.PositiveIntegerField(
         default=1, help_text="Multiplica passagens/ingressos e divide o custo por pessoa"
     )

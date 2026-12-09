@@ -103,16 +103,24 @@ class DeslocamentoSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError({
                 'data_hora_chegada': 'A data/hora de chegada deve ser posterior à saída.'
             })
+        mudou_rota = False
         for lado in ('origem', 'destino'):
             campo_cidade = f'{lado}_cidade'
             campo_aeroporto = f'{lado}_aeroporto'
+            campo_ponto = f'{lado}_place_id'
             cidade = attrs.get(campo_cidade, getattr(self.instance, campo_cidade, None))
             aeroporto = attrs.get(campo_aeroporto)
             if aeroporto and cidade and aeroporto.cidade_id != cidade.pk:
                 raise serializers.ValidationError({campo_aeroporto: 'Selecione um aeroporto da cidade informada.'})
             if self.instance and campo_cidade in attrs and cidade != getattr(self.instance, campo_cidade):
                 attrs.setdefault(campo_aeroporto, None)
-                attrs.setdefault(f'{lado}_place_id', '')
+                attrs.setdefault(campo_ponto, '')
+                mudou_rota = True
+            if self.instance and campo_ponto in attrs and attrs[campo_ponto] != getattr(self.instance, campo_ponto):
+                mudou_rota = True
+        if mudou_rota:
+            attrs.setdefault('distancia_km', Decimal('0.0'))
+            attrs.setdefault('valor_pedagios', Decimal('0.00'))
         return attrs
 
 
@@ -206,7 +214,7 @@ class ViagemListSerializer(serializers.ModelSerializer):
         model = Viagem
         fields = [
             'id', 'titulo', 'descricao', 'criador', 'criador_username',
-            'cidade_origem', 'cidade_origem_nome',
+            'cidade_origem', 'cidade_origem_nome', 'origem_place_id',
             'qtd_viajantes', 'preco_combustivel_padrao', 'preco_alcool_padrao',
             'criado_em', 'atualizado_em',
             'total_deslocamentos', 'total_hospedagens', 'total_passeios', 'total_links',
@@ -216,6 +224,12 @@ class ViagemListSerializer(serializers.ModelSerializer):
     def validate(self, attrs):
         if (self.instance is None or 'cidade_origem' in attrs) and not attrs.get('cidade_origem'):
             raise serializers.ValidationError({'cidade_origem': 'Informe a cidade de origem do planejamento.'})
+        cidade = attrs.get('cidade_origem', getattr(self.instance, 'cidade_origem', None))
+        if self.instance and 'cidade_origem' in attrs and cidade != self.instance.cidade_origem:
+            attrs.setdefault('origem_place_id', '')
+        ponto = attrs.get('origem_place_id', getattr(self.instance, 'origem_place_id', ''))
+        if ponto and not cidade:
+            raise serializers.ValidationError({'cidade_origem': 'Selecione a cidade do ponto de partida.'})
         return attrs
 
     def validate_qtd_viajantes(self, value):

@@ -55,6 +55,13 @@ divergências de localização. Para comparar alternativas, salve os itens ativo
 combinação. Cada combinação referencia os itens da viagem e recalcula os valores
 quando eles são editados.
 
+Em **Configurações da viagem**, use **Buscar endereço de partida no Google Maps**
+para guardar um ponto específico. O ponto é sugerido no primeiro trecho de carro
+e pode ser escolhido em outros trechos. O cálculo rodoviário envia os pontos
+selecionados à Google Routes API e usa a cidade como referência em cada lado sem
+ponto. Assim é possível calcular trechos dentro da mesma cidade. Em trechos já
+salvos, use **Recalcular Rota / Pedágios** para atualizar a distância.
+
 ## Busca de locais
 
 Habilite **Places API (New)** no projeto do Google Cloud e configure

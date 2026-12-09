@@ -5,7 +5,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 
 from .forms import AeroportoForm, CidadeForm
 from .models import Cidade
-from .services import obter_ou_calcular_rota
+from .services import RotaComPontoIndisponivel, obter_ou_calcular_rota
 
 
 @login_required
@@ -13,7 +13,11 @@ def api_calcular_distancia(request):
     origem_id = request.GET.get('origem_id')
     destino_id = request.GET.get('destino_id')
     forcar = request.GET.get('forcar') == '1'
+    origem_ponto = request.GET.get('origem_place_id', '').strip()
+    destino_ponto = request.GET.get('destino_place_id', '').strip()
 
+    if len(origem_ponto) > 512 or len(destino_ponto) > 512:
+        return JsonResponse({'ok': False, 'erro': 'Identificador de ponto inválido.'}, status=400)
     if not origem_id or not destino_id:
         return JsonResponse({'ok': False, 'erro': 'Origem e destino são obrigatórios.'}, status=400)
 
@@ -26,7 +30,13 @@ def api_calcular_distancia(request):
     origem = get_object_or_404(Cidade, id=origem_pk)
     destino = get_object_or_404(Cidade, id=destino_pk)
 
-    resultado = obter_ou_calcular_rota(origem, destino, forcar_recalculo=forcar)
+    try:
+        resultado = obter_ou_calcular_rota(
+            origem, destino, forcar_recalculo=forcar,
+            origem_place_id=origem_ponto, destino_place_id=destino_ponto,
+        )
+    except RotaComPontoIndisponivel as exc:
+        return JsonResponse({'ok': False, 'erro': str(exc)}, status=502)
     return JsonResponse({
         'ok': True,
         'distancia_km': float(resultado['distancia_km']),

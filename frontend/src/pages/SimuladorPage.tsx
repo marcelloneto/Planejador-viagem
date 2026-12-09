@@ -13,7 +13,7 @@ import {
   Star,
 } from 'lucide-react';
 import { apiRequest } from '../lib/api';
-import { extractSafeMapUrl, formatBRL, formatDateBR, formatDateTimeBR, urlGooglePlace } from '../lib/format';
+import { extractSafeMapUrl, formatBRL, formatDateBR, formatDateTimeBR, urlGooglePlace, urlRotaGoogle } from '../lib/format';
 import { ResumoBar } from '../components/simulador/ResumoBar';
 import { EstadiasGrid } from '../components/simulador/EstadiasGrid';
 import { Cronograma24h } from '../components/simulador/Cronograma24h';
@@ -376,6 +376,12 @@ export function SimuladorPage() {
                                 href={urlGooglePlace(d.origem_place_id, d.origem_cidade_nome)}>Saída no Google Maps</a>}
                               {d.destino_place_id && <a className="underline" target="_blank" rel="noopener noreferrer"
                                 href={urlGooglePlace(d.destino_place_id, d.destino_cidade_nome)}>Chegada no Google Maps</a>}
+                              {ehCarro && <a className="underline" target="_blank" rel="noopener noreferrer"
+                                href={urlRotaGoogle(
+                                  `${d.origem_cidade_nome}, ${d.origem_cidade_estado}`,
+                                  `${d.destino_cidade_nome}, ${d.destino_cidade_estado}`,
+                                  d.origem_place_id, d.destino_place_id,
+                                )}>Ver rota no Google Maps</a>}
                             </div>
                           )}
 
@@ -749,6 +755,8 @@ export function SimuladorPage() {
         onClose={() => setModalDeslocamento(false)}
         viagemId={idNum}
         cidadeOrigemViagem={viagem.cidade_origem}
+        pontoPartidaId={viagem.origem_place_id}
+        sugerirPontoPartida={!deslocamentos.some((trecho) => trecho.selecionado)}
         editando={editDeslocamento}
         cidades={cidades}
         aeroportos={aeroportos}

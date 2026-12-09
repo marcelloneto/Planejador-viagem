@@ -22,6 +22,8 @@ interface Props {
   onClose: () => void;
   viagemId: number;
   cidadeOrigemViagem: number | null;
+  pontoPartidaId: string;
+  sugerirPontoPartida: boolean;
   editando: Deslocamento | null;
   cidades: Cidade[];
   aeroportos: Aeroporto[];
@@ -35,6 +37,8 @@ export function DeslocamentoModal({
   onClose,
   viagemId,
   cidadeOrigemViagem,
+  pontoPartidaId,
+  sugerirPontoPartida,
   editando,
   cidades,
   aeroportos,
@@ -162,23 +166,23 @@ export function DeslocamentoModal({
   const ehCarro = meio === 'CARRO_PROPRIO' || meio === 'CARRO_ALUGADO';
   const ehAlugado = meio === 'CARRO_ALUGADO';
 
-  const calcularRota = async (forcar: boolean, orig = origemCidade, dest = destinoCidade, pedagioAnterior = pedagios) => {
+  const calcularRota = async (forcar: boolean) => {
     consultaRotaAtual.current?.abort();
     setCalculandoRota(false);
     setDuracaoRotaHoras(null);
     setStatusRota('');
     setAvisoRota('');
-    if (!orig || !dest) {
+    if (!origemCidade || !destinoCidade) {
       if (forcar) {
         setAvisoRota('');
         setStatusRota('Selecione origem e destino primeiro.');
       }
       return;
     }
-    if (orig === dest) {
+    if (origemCidade === destinoCidade && !origemPlace && !destinoPlace) {
       setStatusRota('');
       setDuracaoRotaHoras(null);
-      setAvisoRota('Origem e destino são iguais. Escolha cidades diferentes para calcular a rota.');
+      setAvisoRota('Para calcular um trecho dentro da mesma cidade, selecione um ponto de saída ou de chegada.');
       return;
     }
 
@@ -188,6 +192,9 @@ export function DeslocamentoModal({
     setAvisoRota('');
     setStatusRota('Calculando rota...');
     try {
+      const params = new URLSearchParams({ origem_id: origemCidade, destino_id: destinoCidade, forcar: forcar ? '1' : '0' });
+      if (origemPlace) params.set('origem_place_id', origemPlace.id);
+      if (destinoPlace) params.set('destino_place_id', destinoPlace.id);
       const data = await apiRequest<{
         ok: boolean;
         distancia_km: number;
@@ -196,14 +203,14 @@ export function DeslocamentoModal({
         fonte: string;
         pedagios_disponiveis: boolean;
         aviso: string | null;
-      }>(`/api/rotas/calcular/?origem_id=${orig}&destino_id=${dest}&forcar=${forcar ? '1' : '0'}`, {
+      }>(`/api/rotas/calcular/?${params}`, {
         signal: controller.signal,
       });
       if (controller.signal.aborted) return;
 
       setDistanciaKm(String(data.distancia_km));
 
-      const pedagioAtual = parseFloat(normalizeDecimalInput(pedagioAnterior)) || 0;
+      const pedagioAtual = parseFloat(normalizeDecimalInput(pedagios)) || 0;
       let pedagioFinal = pedagioAtual;
       if (data.pedagios_disponiveis || pedagioAtual <= 0) {
         setPedagios(String(data.valor_pedagios));
@@ -285,7 +292,7 @@ export function DeslocamentoModal({
   };
 
   const salvar = async (substituir: number[] = []) => {
-    if (salvando || !formulario.current?.reportValidity()) return;
+    if (salvando || calculandoRota || !formulario.current?.reportValidity()) return;
     setErro('');
     setConflitos([]);
     setSalvando(true);
@@ -336,26 +343,43 @@ export function DeslocamentoModal({
     }
   };
 
+  const limparCalculoRota = () => {
+    consultaRotaAtual.current?.abort();
+    setCalculandoRota(false);
+    setDistanciaKm('0.0');
+    setPedagios('0.00');
+    setDuracaoRotaHoras(null);
+    setStatusRota('');
+    setAvisoRota('');
+  };
+
+  const aplicarPontoPartida = () => {
+    if (!pontoPartidaId || !cidadeOrigemViagem) return;
+    setOrigemCidade(String(cidadeOrigemViagem));
+    setOrigemAero('');
+    setOrigemPlace({ id: pontoPartidaId, nome: 'Ponto de partida da viagem', cidadeId: cidadeOrigemViagem });
+    limparCalculoRota();
+  };
+
+  const retirarPonto = (lado: 'origem' | 'destino') => {
+    (lado === 'origem' ? setOrigemPlace : setDestinoPlace)(null);
+    if (ehCarro) limparCalculoRota();
+  };
+
   const alterarCidade = (lado: 'origem' | 'destino', cidade: string, aeroporto?: Aeroporto, lugar?: LugarEncontrado) => {
     const origem = lado === 'origem';
     const anterior = origem ? origemCidade : destinoCidade;
     const setPlace = origem ? setOrigemPlace : setDestinoPlace;
     const setCidade = origem ? setOrigemCidade : setDestinoCidade;
     const setAero = origem ? setOrigemAero : setDestinoAero;
+    const pontoAnterior = origem ? origemPlace : destinoPlace;
+    const mudouPonto = (lugar && lugar.id !== pontoAnterior?.id) || (aeroporto && pontoAnterior);
     if (cidade !== anterior) {
       setCidade(cidade);
       setAero('');
       if (!lugar) setPlace((ponto) => ponto?.cidadeId ? null : ponto);
-      if (ehCarro) {
-        consultaRotaAtual.current?.abort();
-        setCalculandoRota(false);
-        setDistanciaKm('0.0');
-        setPedagios('0.00');
-        setDuracaoRotaHoras(null);
-        setStatusRota('');
-        setAvisoRota('');
-      }
     }
+    if (ehCarro && (cidade !== anterior || mudouPonto)) limparCalculoRota();
     if (aeroporto) {
       setAero(String(aeroporto.id));
       setPlace(null);
@@ -437,10 +461,16 @@ export function DeslocamentoModal({
               onChange={(e) => {
                 const novoMeio = e.target.value as MeioTransporte;
                 setMeio(novoMeio);
-                const virouCarro = novoMeio === 'CARRO_PROPRIO' || novoMeio === 'CARRO_ALUGADO';
+                const virouCarro = !ehCarro && (novoMeio === 'CARRO_PROPRIO' || novoMeio === 'CARRO_ALUGADO');
                 const distAtual = parseFloat(normalizeDecimalInput(distanciaKm)) || 0;
-                if (virouCarro && origemCidade && destinoCidade && origemCidade !== destinoCidade && distAtual <= 0) {
-                  calcularRota(false, origemCidade, destinoCidade);
+                if (!virouCarro) return;
+                if (!editando && sugerirPontoPartida && pontoPartidaId && !origemPlace
+                  && origemCidade === String(cidadeOrigemViagem)) {
+                  aplicarPontoPartida();
+                } else if (origemPlace || destinoPlace) {
+                  limparCalculoRota();
+                } else if (origemCidade && destinoCidade && origemCidade !== destinoCidade && distAtual <= 0) {
+                  calcularRota(false);
                 }
               }}
               className="w-full rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-sm outline-none focus:border-indigo-500"
@@ -460,8 +490,13 @@ export function DeslocamentoModal({
               tipo={ehAviao ? 'airport' : meio === 'ONIBUS' ? 'bus_station' : undefined}
               cidadeId={origemCidade} consultaInicial={cidades.find((c) => String(c.id) === origemCidade)?.nome}
               onSelecionar={(lugar) => alterarCidade('origem', lugar.cidade_id?.toString() ?? origemCidade, undefined, lugar)}
-              onRemover={() => setOrigemPlace(null)}
+              onRemover={() => retirarPonto('origem')}
             />
+            {ehCarro && pontoPartidaId && origemPlace?.id !== pontoPartidaId && (
+              <button type="button" onClick={aplicarPontoPartida} className="mt-1 text-xs font-medium text-indigo-700 underline">
+                Usar ponto de partida da viagem
+              </button>
+            )}
           </div>
           <div>
             <CidadeBusca label="Cidade de chegada" cidades={cidades} valor={destinoCidade}
@@ -472,7 +507,7 @@ export function DeslocamentoModal({
               tipo={ehAviao ? 'airport' : meio === 'ONIBUS' ? 'bus_station' : undefined}
               cidadeId={destinoCidade} consultaInicial={cidades.find((c) => String(c.id) === destinoCidade)?.nome}
               onSelecionar={(lugar) => alterarCidade('destino', lugar.cidade_id?.toString() ?? destinoCidade, undefined, lugar)}
-              onRemover={() => setDestinoPlace(null)}
+              onRemover={() => retirarPonto('destino')}
             />
           </div>
         </div>
@@ -791,7 +826,7 @@ export function DeslocamentoModal({
             </button>
             <button
               type="submit"
-              disabled={salvando}
+              disabled={salvando || calculandoRota}
               className="rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-60"
             >
               {salvando ? 'Salvando...' : 'Salvar Deslocamento'}

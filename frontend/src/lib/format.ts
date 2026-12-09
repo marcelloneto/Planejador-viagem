@@ -71,6 +71,13 @@ export function urlGooglePlace(placeId: string, cidade: string): string {
   return `https://www.google.com/maps/search/?${parametros}`;
 }
 
+export function urlRotaGoogle(origem: string, destino: string, origemPlaceId: string, destinoPlaceId: string): string {
+  const params = new URLSearchParams({ api: '1', origin: origem, destination: destino, travelmode: 'driving' });
+  if (origemPlaceId) params.set('origin_place_id', origemPlaceId);
+  if (destinoPlaceId) params.set('destination_place_id', destinoPlaceId);
+  return `https://www.google.com/maps/dir/?${params}`;
+}
+
 export function extractSafeMapUrl(valor: string | null | undefined): string | null {
   const bruto = String(valor || '').trim();
   if (!bruto) return null;

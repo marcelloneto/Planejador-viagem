@@ -9,7 +9,7 @@ from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 
 from lugares.models import Cidade, RotaRodoviaria
-from lugares.services import obter_ou_calcular_rota
+from lugares.services import RotaComPontoIndisponivel, obter_ou_calcular_rota
 from simulador.planejamento import ConflitoAgenda, salvar_item_agendado
 from .forms import (
     DeslocamentoForm,
@@ -187,27 +187,46 @@ def editar_deslocamento(request, viagem_id, deslocamento_id):
         if form.is_valid():
             obj = form.save(commit=False)
 
-            conflito = _salvar_agenda_classica(request, viagem, form, obj)
-            if conflito is not None:
-                return conflito
+            removeu_ponto = False
+            for lado in ('origem', 'destino'):
+                if f'{lado}_cidade' in form.changed_data and getattr(obj, f'{lado}_place_id'):
+                    setattr(obj, f'{lado}_place_id', '')
+                    removeu_ponto = True
+            if removeu_ponto and 'distancia_km' not in form.changed_data:
+                obj.distancia_km = Decimal('0.0')
+                if 'valor_pedagios' not in form.changed_data:
+                    obj.valor_pedagios = Decimal('0.00')
             if obj.meio_transporte in [Deslocamento.MeioTransporte.CARRO_PROPRIO, Deslocamento.MeioTransporte.CARRO_ALUGADO]:
                 if not obj.distancia_km or obj.distancia_km <= 0:
-                    rota = obter_ou_calcular_rota(obj.origem_cidade, obj.destino_cidade)
+                    try:
+                        rota = obter_ou_calcular_rota(
+                            obj.origem_cidade, obj.destino_cidade,
+                            origem_place_id=obj.origem_place_id, destino_place_id=obj.destino_place_id,
+                        )
+                    except RotaComPontoIndisponivel as exc:
+                        messages.error(request, str(exc))
+                        return redirect('viagens:editar_deslocamento', viagem_id=viagem.id, deslocamento_id=obj.id)
                     obj.distancia_km = rota['distancia_km']
                     if not obj.valor_pedagios or obj.valor_pedagios <= 0:
                         obj.valor_pedagios = rota['valor_pedagios']
-                    obj.save(update_fields=['distancia_km', 'valor_pedagios'])
-                else:
-                    RotaRodoviaria.objects.update_or_create(
-                        origem=obj.origem_cidade,
-                        destino=obj.destino_cidade,
-                        defaults={
-                            'distancia_km': obj.distancia_km,
-                            'valor_pedagios': obj.valor_pedagios or Decimal('0.00'),
-                            'fonte_calculo': 'Confirmado/Editado',
-                        }
-                    )
 
+            conflito = _salvar_agenda_classica(request, viagem, form, obj)
+            if conflito is not None:
+                return conflito
+            if (
+                obj.meio_transporte in [Deslocamento.MeioTransporte.CARRO_PROPRIO, Deslocamento.MeioTransporte.CARRO_ALUGADO]
+                and form.cleaned_data['distancia_km'] > 0 and not removeu_ponto
+                and not (obj.origem_place_id or obj.destino_place_id)
+            ):
+                RotaRodoviaria.objects.update_or_create(
+                    origem=obj.origem_cidade,
+                    destino=obj.destino_cidade,
+                    defaults={
+                        'distancia_km': obj.distancia_km,
+                        'valor_pedagios': obj.valor_pedagios or Decimal('0.00'),
+                        'fonte_calculo': 'Confirmado/Editado',
+                    },
+                )
             messages.success(request, "Deslocamento atualizado com sucesso!")
             return redirect('simulador:painel', viagem_id=viagem.id)
         messages.error(request, f"Erro ao atualizar: {formatar_erros_form(form)}")
@@ -216,6 +235,7 @@ def editar_deslocamento(request, viagem_id, deslocamento_id):
 
     return render(request, 'viagens/editar_item.html', {
         'viagem': viagem,
+        'deslocamento': deslocamento,
         'form': form,
         'titulo_pagina': f"Editar Deslocamento: {deslocamento.origem_cidade.nome} → {deslocamento.destino_cidade.nome}",
         'tipo_item': 'deslocamento',
